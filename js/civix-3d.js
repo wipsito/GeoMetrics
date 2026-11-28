@@ -229,7 +229,15 @@
             B(opq, a[0] - 0.85, a[1] - 0.85, 3.1, a[0] + 0.85, a[1] + 0.85, 3.8, MAT.copa, -1, 0);
             B(opq, a[0] - 0.5, a[1] - 0.5, 3.8, a[0] + 0.5, a[1] + 0.5, 4.3, MAT.copa, -1, 0);
         });
-        return { opq: opq, gls: gls, N: N, W: W, L: L, D: Dmax, H: H, titulo: (Pl.n || N) };
+        var plantas = G.map(function (pi) {
+            return {
+                n: pi.n,
+                rooms: (pi.rooms || []).filter(function (r) { return !EXT.test(r.tipo); }).map(function (r) {
+                    return { nombre: r.nombre || r.tipo || 'Ambiente', tipo: r.tipo || '', x: r.x, y: r.y, w: r.w, h: r.h, cx: r.x + r.w / 2, cy: r.y + r.h / 2 };
+                })
+            };
+        });
+        return { opq: opq, gls: gls, N: N, W: W, L: L, D: Dmax, H: H, titulo: (Pl.n || N), plantas: plantas, esCasa: !!Pl.esCasa };
     }
 
     /* ================================================================== 2. MATEMÁTICA 4×4 */
@@ -250,10 +258,10 @@
     /* ================================================================== 3. SHADERS */
     var VS = '#version 300 es\n' +
         'layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec3 aC; layout(location=3) in vec2 aF;\n' +
-        'uniform mat4 uVP, uLVP; uniform float uMax, uEx, uCtx, uNB;\n' +
+        'uniform mat4 uVP, uLVP; uniform float uMax, uMin, uEx, uCtx, uNB;\n' +
         'out vec3 vN; out vec3 vC; out vec3 vW; out float vEm; out vec4 vSh;\n' +
         'void main(){ float fl=aF.x; vec3 p=aP;\n' +
-        '  if (fl > uMax + 0.01 || (fl < -0.5 && uCtx < 0.5)) { gl_Position = vec4(2.,2.,2.,1.); vN=aN; vC=aC; vW=p; vEm=0.; vSh=vec4(0.); return; }\n' +
+        '  if (fl > uMax + 0.01 || (fl >= 1.0 && fl + 0.01 < uMin) || (fl < -0.5 && uCtx < 0.5)) { gl_Position = vec4(2.,2.,2.,1.); vN=aN; vC=aC; vW=p; vEm=0.; vSh=vec4(0.); return; }\n' +
         '  if (fl >= 1.0) p.z += (fl - 1.0) * uEx;\n' +
         '  vN=aN; vC=aC; vW=p; vEm=aF.y; vSh = uLVP * vec4(p + aN * uNB, 1.); gl_Position = uVP * vec4(p, 1.); }\n';
     var FS = '#version 300 es\nprecision highp float; precision highp sampler2DShadow;\n' +
@@ -286,8 +294,15 @@
         noche: { sun: [-0.35, -0.50, 0.79], col: [0.14, 0.20, 0.40], sky: [0.10, 0.14, 0.30], gnd: [0.04, 0.05, 0.08], amb: 0.22, top: [0.02, 0.04, 0.11], hor: [0.12, 0.16, 0.28], noche: 1 }
     };
     var VISTAS = {
-        perspectiva: { n: 'Perspectiva', az: -0.62, el: 0.32 }, fachada: { n: 'Fachada', az: 0, el: 0.07 }, aerea: { n: 'Aérea', az: -0.62, el: 0.80 },
-        posterior: { n: 'Posterior', az: 2.55, el: 0.30 }, lateral: { n: 'Lateral', az: -1.45, el: 0.18 }, planta: { n: 'Planta', az: 0, el: 1.50 }
+        perspectiva: { n: 'Perspectiva', az: -0.62, el: 0.32 },
+        fachada: { n: 'Fachada', az: 0, el: 0.07 },
+        aerea: { n: 'Aérea', az: -0.62, el: 0.80 },
+        posterior: { n: 'Posterior', az: 2.55, el: 0.30 },
+        lateral: { n: 'Lateral', az: -1.45, el: 0.18 },
+        planta: { n: 'Cenital', az: 0, el: 1.52 },
+        axon: { n: 'Axonometría', az: -0.85, el: 0.95 },
+        interior: { n: 'Interior', az: -0.55, el: 0.08 },
+        recorrido: { n: 'Recorrido', az: 0.35, el: 0.05 }
     };
 
     /* ================================================================== 5. VISOR */
@@ -300,22 +315,37 @@
         if (!data || !data.opq || !data.opq.length) return alerta('El plano no tiene geometría suficiente para el 3D. Genera primero la distribución (aprobar / modo cine) y vuelve a intentar.');
         var ov = doc.createElement('div'); ov.className = 'cx3d'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Render 3D del anteproyecto');
         var vbtn = Object.keys(VISTAS).map(function (k) { return '<button type="button" data-v="' + k + '"' + (k === 'perspectiva' ? ' class="on"' : '') + '>' + VISTAS[k].n + '</button>'; }).join('');
-        var pisosOpt = '<option value="' + (data.N + 1) + '">Edificio completo</option>'; for (var i = data.N; i >= 1; i--) pisosOpt += '<option value="' + i + '">Corte hasta el piso ' + i + '</option>';
+        var pisosOpt = '<option value="all">Edificio completo</option>';
+        for (var i = 1; i <= data.N; i++) {
+            var nomP = (data.esCasa && data.N <= 2) ? (i === 1 ? 'Planta baja' : 'Planta alta') : ('Piso ' + i);
+            pisosOpt += '<option value="f' + i + '">🔍 Explorar · ' + nomP + '</option>';
+        }
+        for (var j = data.N; j >= 1; j--) pisosOpt += '<option value="c' + j + '">Corte hasta piso ' + j + '</option>';
+        var ambOpt = '<option value="">— Ambientes de la planta —</option>';
+        (data.plantas || []).forEach(function (pl) {
+            (pl.rooms || []).forEach(function (r, idx) {
+                ambOpt += '<option value="' + pl.n + ':' + idx + '">P' + pl.n + ' · ' + String(r.nombre).replace(/[<>&]/g, '') + '</option>';
+            });
+        });
         ov.innerHTML = '<div class="cx3d-top"><div><small>CIVIX · RENDER 3D</small><b>' + (Pl.esCasa ? 'Casa' : 'Edificio') + ' · ' + data.N + ' piso' + (data.N > 1 ? 's' : '') + ' · lote ' + Pl.W.toFixed(2) + ' × ' + Pl.L.toFixed(2) + ' m</b></div>' +
             '<div class="cx3d-acts"><button type="button" data-a="png" title="Descarga la imagen en alta resolución">⬇ PNG</button><button type="button" data-a="4k" title="Imagen de 3840 px de ancho">⬇ 4K</button><button type="button" data-a="x" aria-label="Cerrar">✕</button></div></div>' +
             '<canvas class="cx3d-cv" tabindex="0"></canvas>' +
             '<div class="cx3d-bar"><div class="cx3d-grp"><span>Vista</span>' + vbtn + '</div>' +
             '<div class="cx3d-grp"><span>Hora</span><button type="button" data-h="dia" class="on">☀ Día</button><button type="button" data-h="tarde">🌇 Atardecer</button><button type="button" data-h="noche">🌙 Noche</button></div>' +
-            '<div class="cx3d-grp"><span>Pisos</span><select data-s="pisos">' + pisosOpt + '</select></div>' +
+            '<div class="cx3d-grp"><span>Planta</span><select data-s="pisos">' + pisosOpt + '</select></div>' +
+            '<div class="cx3d-grp"><span>Ambiente</span><select data-s="amb">' + ambOpt + '</select></div>' +
             '<div class="cx3d-grp"><button type="button" data-t="explotar">Explotar</button><button type="button" data-t="entorno" class="on">Entorno</button><button type="button" data-t="girar">Girar</button></div></div>' +
-            '<div class="cx3d-nota">Anteproyecto 3D a partir de tus planos: arrastra para orbitar · rueda para zoom · Mayús+arrastre para desplazar · vistas y hora del día en la barra. Es orientativo; no sustituye el diseño profesional ni el cálculo estructural.</div>';
+            '<div class="cx3d-nota" id="cx3d-nota">Elige <b>Explorar · Planta</b> para aislar un nivel como render de anteproyecto. Usa Interior, Recorrido o Axonometría, o un ambiente concreto. Arrastra = orbitar · rueda = zoom · Mayús+arrastre = desplazar.</div>';
         doc.body.appendChild(ov);
         var cv = ov.querySelector('canvas');
         var gl = cv.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: false });
         if (!gl) { ov.remove(); return alerta('Tu navegador o dispositivo no admite WebGL2, necesario para el render 3D.'); }
         var S = activo = {
-            ov: ov, cv: cv, gl: gl, data: data, Pl: Pl, hora: 'dia', vista: 'perspectiva', maxPiso: data.N + 1, explotar: 0, entorno: 1, girar: false,
-            az: VISTAS.perspectiva.az, el: VISTAS.perspectiva.el, d: 40, tgt: [Pl.W / 2, data.D / 2, data.N * H / 2.2], sucio: true, shSucio: true, tween: null, off: []
+            ov: ov, cv: cv, gl: gl, data: data, Pl: Pl, hora: 'dia', vista: 'perspectiva',
+            minPiso: 0, maxPiso: data.N + 1, explorar: 0, explotar: 0, entorno: 1, girar: false, fov: 0.72,
+            az: VISTAS.perspectiva.az, el: VISTAS.perspectiva.el, d: 40,
+            tgt: [Pl.W / 2, data.D / 2, data.N * H / 2.2],
+            sucio: true, shSucio: true, tween: null, off: []
         };
         try { iniciarGL(S); } catch (e) { console.warn('Civix 3D', e); ov.remove(); activo = null; return alerta('No pude iniciar el render 3D: ' + (e.message || e)); }
         forceOverlayLayout(ov, cv);
@@ -391,8 +421,13 @@
         S.d = S.dFit;
     }
     function camara(S, asp) {
+        var fov = S.fov || 0.72;
         var cp = Math.cos(S.el), e = [S.tgt[0] + S.d * Math.sin(S.az) * cp, S.tgt[1] - S.d * Math.cos(S.az) * cp, S.tgt[2] + S.d * Math.sin(S.el)];
-        var P = persp(0.72, asp, Math.max(0.3, S.d * 0.02), 600), Vw = lookAt(e, S.tgt, [0, 0, 1]);
+        if (S.explorar && (S.vista === 'recorrido' || S.vista === 'interior')) {
+            var zMin = (S.minPiso > 0 ? (S.minPiso - 1) * H : 0) + 0.4;
+            if (e[2] < zMin) e[2] = zMin;
+        }
+        var P = persp(fov, asp, Math.max(0.15, S.d * 0.015), 600), Vw = lookAt(e, S.tgt, [0, 0, 1]);
         return { vp: mul(P, Vw), eye: e };
     }
     function luz(S) {
@@ -410,7 +445,7 @@
     function uniformes(S, p, camVP, L, cam, w, h) {
         var gl = S.gl, u = p.u, H_ = HORAS[S.hora];
         gl.uniformMatrix4fv(u.uVP, false, camVP); gl.uniformMatrix4fv(u.uLVP, false, L.vp);
-        gl.uniform1f(u.uMax, S.maxPiso); gl.uniform1f(u.uEx, S.explotar); gl.uniform1f(u.uCtx, S.entorno); gl.uniform1f(u.uNB, 0.05);
+        gl.uniform1f(u.uMax, S.maxPiso); if (u.uMin) gl.uniform1f(u.uMin, S.minPiso != null ? S.minPiso : 0); gl.uniform1f(u.uEx, S.explotar); gl.uniform1f(u.uCtx, S.entorno); gl.uniform1f(u.uNB, 0.05);
         if (!u.uSun) return;
         gl.uniform3fv(u.uSun, L.sun); gl.uniform3fv(u.uSunCol, H_.col); gl.uniform3fv(u.uSky, H_.sky); gl.uniform3fv(u.uGnd, H_.gnd); gl.uniform3fv(u.uCam, cam.eye);
         gl.uniform3fv(u.uFogCol, H_.hor); gl.uniform1f(u.uAmb, H_.amb); gl.uniform1f(u.uFogK, 0.0045); gl.uniform1f(u.uTexel, 1 / S.shRes); gl.uniform1f(u.uNight, H_.noche);
@@ -467,7 +502,21 @@
     function irA(S, k) {
         var v = VISTAS[k]; if (!v) return;
         var az1 = v.az, az0 = S.az; while (az1 - az0 > Math.PI) az1 -= 2 * Math.PI; while (az1 - az0 < -Math.PI) az1 += 2 * Math.PI;
-        S.vista = k; S.tween = { t0: global.performance.now(), az0: az0, az1: az1, el0: S.el, el1: v.el, d0: S.d, d1: S.dFit * (k === 'planta' ? 1.25 : k === 'fachada' ? 0.95 : 1) };
+        S.vista = k;
+        var mulD = 1;
+        if (k === 'planta') mulD = S.explorar ? 0.85 : 1.25;
+        else if (k === 'fachada') mulD = 0.95;
+        else if (k === 'axon') mulD = S.explorar ? 0.75 : 0.9;
+        else if (k === 'interior' || k === 'recorrido') mulD = S.explorar ? 0.35 : 0.55;
+        else if (k === 'aerea') mulD = 1.15;
+        if (S.explorar && (k === 'interior' || k === 'recorrido')) {
+            S.tgt[2] = (S.minPiso - 1) * H + 1.55;
+            S.fov = k === 'recorrido' ? 0.95 : 0.78;
+        } else {
+            S.fov = 0.72;
+            if (S.explorar) S.tgt[2] = (S.minPiso - 1) * H + H * 0.45;
+        }
+        S.tween = { t0: global.performance.now(), az0: az0, az1: az1, el0: S.el, el1: v.el, d0: S.d, d1: Math.max(4, S.dFit * mulD) };
     }
 
     /* ---- interacción ---- */
@@ -505,7 +554,59 @@
             if (t === 'entorno') { var on2 = b.classList.toggle('on'); S.entorno = on2 ? 1 : 0; S.shSucio = true; S.sucio = true; }
             if (t === 'girar') { S.girar = b.classList.toggle('on'); S.tween = null; }
         });
-        on(ov, 'change', function (e) { var s = e.target.closest('[data-s="pisos"]'); if (!s) return; S.maxPiso = +s.value; S.shSucio = true; S.sucio = true; });
+        function aplicarPlanta(val) {
+            var nota = ov.querySelector('#cx3d-nota');
+            if (!val || val === 'all') {
+                S.explorar = 0; S.minPiso = 0; S.maxPiso = S.data.N + 1; S.entorno = 1; S.fov = 0.72;
+                var btnC = ov.querySelector('[data-t="entorno"]'); if (btnC) btnC.classList.add('on');
+                encuadrar(S); irA(S, 'perspectiva');
+                ov.querySelectorAll('[data-v]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-v') === 'perspectiva'); });
+                if (nota) nota.innerHTML = 'Vista del edificio completo. Elige <b>Explorar · Planta</b> para aislar un nivel como render de anteproyecto.';
+            } else if (val.charAt(0) === 'f') {
+                var n = +val.slice(1);
+                S.explorar = 1; S.minPiso = n; S.maxPiso = n;
+                S.entorno = 0; S.explotar = 0;
+                var btnE = ov.querySelector('[data-t="explotar"]'); if (btnE) btnE.classList.remove('on');
+                var btnC2 = ov.querySelector('[data-t="entorno"]'); if (btnC2) btnC2.classList.remove('on');
+                S.tgt = [S.data.W / 2, S.data.D / 2, (n - 1) * H + H * 0.4];
+                S.dFit = Math.max(10, Math.hypot(S.data.W, S.data.D) / Math.tan(0.36) * 0.45 + 4);
+                S.d = S.dFit * 0.8;
+                irA(S, 'axon');
+                ov.querySelectorAll('[data-v]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-v') === 'axon'); });
+                if (nota) nota.innerHTML = 'Explorando <b>piso ' + n + '</b> como render de anteproyecto. Prueba <b>Interior</b>, <b>Recorrido</b> o elige un <b>ambiente</b>.';
+            } else if (val.charAt(0) === 'c') {
+                var c = +val.slice(1);
+                S.explorar = 0; S.minPiso = 0; S.maxPiso = c; S.fov = 0.72;
+                encuadrar(S); irA(S, 'perspectiva');
+                if (nota) nota.innerHTML = 'Corte del edificio hasta el piso ' + c + '.';
+            }
+            S.shSucio = true; S.sucio = true;
+        }
+        function enfocarAmbiente(val) {
+            if (!val) return;
+            var parts = val.split(':'), n = +parts[0], idx = +parts[1];
+            var pl = (S.data.plantas || []).filter(function (pp) { return pp.n === n; })[0];
+            if (!pl || !pl.rooms[idx]) return;
+            var r = pl.rooms[idx];
+            S.explorar = 1; S.minPiso = n; S.maxPiso = n; S.entorno = 0;
+            var sel = ov.querySelector('[data-s="pisos"]'); if (sel) sel.value = 'f' + n;
+            var btnC3 = ov.querySelector('[data-t="entorno"]'); if (btnC3) btnC3.classList.remove('on');
+            S.tgt = [r.cx, r.cy, (n - 1) * H + 1.55];
+            S.dFit = Math.max(3.5, Math.hypot(r.w, r.h) * 1.8 + 2);
+            S.d = S.dFit;
+            S.fov = 0.9;
+            irA(S, 'recorrido');
+            ov.querySelectorAll('[data-v]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-v') === 'recorrido'); });
+            var nota2 = ov.querySelector('#cx3d-nota');
+            if (nota2) nota2.innerHTML = 'Ambiente: <b>' + String(r.nombre).replace(/[<>&]/g, '') + '</b> (piso ' + n + '). Orbitá para recorrer el espacio.';
+            S.shSucio = true; S.sucio = true;
+        }
+        on(ov, 'change', function (e) {
+            var s = e.target.closest('[data-s="pisos"]');
+            if (s) return aplicarPlanta(s.value);
+            var a = e.target.closest('[data-s="amb"]');
+            if (a) return enfocarAmbiente(a.value);
+        });
     }
 
     /* ---- exportar PNG (renderiza de nuevo, a mayor resolución, y devuelve el visor a su tamaño) ---- */
