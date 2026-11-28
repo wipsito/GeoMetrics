@@ -19,8 +19,10 @@
  */
 (function (global) {
     'use strict';
-    var CAD = global.CivixCAD; if (!CAD || !CAD.planosArq || global.Civix3D) return;
+    if (global.Civix3D) return;
+    var CAD = global.CivixCAD || null;
     var doc = global.document;
+    function getCAD() { return global.CivixCAD || CAD; }
 
     /* ------------------------------------------------------------------ constantes de obra */
     var H = 3.0, SL = 0.15, WH = H - SL;            /* altura de piso, espesor de losa, altura de muro */
@@ -44,32 +46,50 @@
     /* ================================================================== 1. GEOMETRÍA (cajas) */
 
     function ensureStyles() {
-        if (doc.getElementById('cx3d-css')) return;
-        var s = doc.createElement('style'); s.id = 'cx3d-css';
-        s.textContent = [
-            '.cx3d{position:fixed;inset:0;z-index:12000;display:flex;flex-direction:column;background:#0a0f18;color:#e8eef7;font-family:Inter,system-ui,sans-serif}',
-            '.cx3d-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:linear-gradient(180deg,#121a28,#0d1420);border-bottom:1px solid rgba(56,189,248,.25);flex-shrink:0}',
-            '.cx3d-top small{display:block;font-size:10px;letter-spacing:.18em;color:#67e8f9;font-weight:600}',
-            '.cx3d-top b{font-size:14px;font-weight:650;color:#f1f5f9}',
-            '.cx3d-acts{display:flex;gap:8px;flex-wrap:wrap}',
-            '.cx3d-acts button,.cx3d-bar button{appearance:none;border:1px solid rgba(148,163,184,.35);background:rgba(15,23,42,.75);color:#e2e8f0;border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;cursor:pointer}',
-            '.cx3d-acts button:hover,.cx3d-bar button:hover{border-color:#38bdf8;color:#fff}',
-            '.cx3d-acts button[data-a=x]{background:rgba(248,113,113,.15);border-color:rgba(248,113,113,.45)}',
-            '.cx3d-cv{flex:1 1 auto;width:100%;min-height:0;display:block;outline:none;cursor:grab;background:#0b1220}',
-            '.cx3d-cv:active{cursor:grabbing}',
-            '.cx3d-bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:10px 14px;background:rgba(10,15,24,.92);border-top:1px solid rgba(56,189,248,.2);flex-shrink:0}',
-            '.cx3d-grp{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
-            '.cx3d-grp>span{font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em;margin-right:2px}',
-            '.cx3d-bar button.on{background:linear-gradient(135deg,#0e7490,#0284c7);border-color:#22d3ee;color:#fff}',
-            '.cx3d-bar select{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:6px 8px;font-size:12px}',
-            '.cx3d-nota{padding:8px 14px 12px;font-size:11.5px;color:#94a3b8;background:#0a0f18;border-top:1px solid #1e293b;flex-shrink:0}',
-            '@media (max-width:720px){.cx3d-top{flex-direction:column;align-items:flex-start}.cx3d-bar{gap:8px}.cx3d-nota{font-size:11px}}'
-        ].join('');
-        doc.head.appendChild(s);
+        try {
+            if (!doc.getElementById('cx3d-css')) {
+                var s = doc.createElement('style');
+                s.id = 'cx3d-css';
+                s.textContent = [
+                    '.cx3d{position:fixed!important;inset:0!important;z-index:12000!important;display:flex!important;flex-direction:column!important;background:#0a0f18!important;color:#e8eef7!important;font-family:Inter,system-ui,sans-serif;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:none!important}',
+                    '.cx3d *{box-sizing:border-box}',
+                    '.cx3d-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:linear-gradient(180deg,#121a28,#0d1420);border-bottom:1px solid rgba(56,189,248,.25);flex:0 0 auto}',
+                    '.cx3d-top small{display:block;font-size:10px;letter-spacing:.18em;color:#67e8f9;font-weight:600}',
+                    '.cx3d-top b{font-size:14px;font-weight:650;color:#f1f5f9}',
+                    '.cx3d-acts{display:flex;gap:8px;flex-wrap:wrap}',
+                    '.cx3d-acts button,.cx3d-bar button{appearance:none;border:1px solid rgba(148,163,184,.35);background:rgba(15,23,42,.85);color:#e2e8f0;border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;cursor:pointer}',
+                    '.cx3d-acts button:hover,.cx3d-bar button:hover{border-color:#38bdf8;color:#fff}',
+                    '.cx3d-acts button[data-a=x]{background:rgba(248,113,113,.15);border-color:rgba(248,113,113,.45)}',
+                    '.cx3d-cv{flex:1 1 auto!important;width:100%!important;height:auto!important;min-height:200px!important;display:block!important;outline:none;cursor:grab;background:#0b1220}',
+                    '.cx3d-cv:active{cursor:grabbing}',
+                    '.cx3d-bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:10px 14px;background:rgba(10,15,24,.95);border-top:1px solid rgba(56,189,248,.2);flex:0 0 auto}',
+                    '.cx3d-grp{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
+                    '.cx3d-grp>span{font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em;margin-right:2px}',
+                    '.cx3d-bar button.on{background:linear-gradient(135deg,#0e7490,#0284c7);border-color:#22d3ee;color:#fff}',
+                    '.cx3d-bar select{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:6px 8px;font-size:12px}',
+                    '.cx3d-nota{padding:8px 14px 12px;font-size:11.5px;color:#94a3b8;background:#0a0f18;border-top:1px solid #1e293b;flex:0 0 auto}',
+                    'body.cx3d-open{overflow:hidden!important}',
+                    '@media (max-width:720px){.cx3d-top{flex-direction:column;align-items:flex-start}.cx3d-bar{gap:8px}}'
+                ].join('\n');
+                (doc.head || doc.documentElement).appendChild(s);
+            }
+        } catch (e) { console.warn('Civix3D CSS', e); }
+    }
+    function forceOverlayLayout(ov, cv) {
+        if (!ov) return;
+        ov.setAttribute('style', 'position:fixed;inset:0;z-index:12000;display:flex;flex-direction:column;background:#0a0f18;color:#e8eef7;width:100vw;height:100vh;margin:0;padding:0');
+        try { doc.body.classList.add('cx3d-open'); } catch (e) {}
+        if (cv) {
+            cv.style.flex = '1 1 auto';
+            cv.style.width = '100%';
+            cv.style.minHeight = '200px';
+            cv.style.display = 'block';
+            cv.style.background = '#0b1220';
+        }
     }
 
     function build(Pl) {
-        var G = CAD.planosArq.geom3d(Pl), N = Pl.pisos.length;
+        var _cad = getCAD(); if (!_cad || !_cad.planosArq) throw new Error('Módulo de planos no cargado (CivixCAD.planosArq).'); var G = _cad.planosArq.geom3d(Pl), N = Pl.pisos.length;
         var opq = [], gls = [];
         function B(lst, x0, y0, z0, x1, y1, z1, col, fl, em) {
             if (x1 < x0) { var t = x0; x0 = x1; x1 = t; } if (y1 < y0) { t = y0; y0 = y1; y1 = t; } if (z1 < z0) { t = z0; z0 = z1; z1 = t; }
@@ -298,6 +318,8 @@
             az: VISTAS.perspectiva.az, el: VISTAS.perspectiva.el, d: 40, tgt: [Pl.W / 2, data.D / 2, data.N * H / 2.2], sucio: true, shSucio: true, tween: null, off: []
         };
         try { iniciarGL(S); } catch (e) { console.warn('Civix 3D', e); ov.remove(); activo = null; return alerta('No pude iniciar el render 3D: ' + (e.message || e)); }
+        forceOverlayLayout(ov, cv);
+        try { if (typeof tamano === 'function') tamano(S); } catch (e2) {}
         encuadrar(S); S.az = VISTAS.perspectiva.az; S.el = VISTAS.perspectiva.el;
         conectar(S);
         S.raf = global.requestAnimationFrame(function f(t) { if (activo !== S) return; bucle(S, t); S.raf = global.requestAnimationFrame(f); });
@@ -306,6 +328,7 @@
     function alerta(m) { try { global.alert(m); } catch (e) { } return false; }
 
     function cerrar() {
+        try { doc.body.classList.remove('cx3d-open'); } catch (e) {}
         var S = activo; if (!S) return; activo = null;
         try { global.cancelAnimationFrame(S.raf); } catch (e) { }
         S.off.forEach(function (f) { try { f(); } catch (e) { } });

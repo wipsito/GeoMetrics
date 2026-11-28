@@ -2345,10 +2345,18 @@
     }
     function nombreArchivo() { var P = actual.P; return 'Civix_planos_' + P.n + 'pisos_' + f2(P.W).replace('.', '_') + 'x' + f2(P.L).replace('.', '_'); }
     function accion(a, btn) {
-        if (!actual) return;
+        if (!actual) { if (btn) { var t0 = btn.textContent; btn.textContent = '⚠ Genera y aprueba el plano primero'; setTimeout(function () { btn.textContent = t0; }, 2200); } return; }
         try {
             if (a === 'cine') return cine(actual.Pl);
-            if (a === '3d') { if (global.Civix3D) global.Civix3D.abrir(actual.Pl); else if (btn) btn.textContent = '⚠ Falta js/civix-3d.js'; return; }
+            if (a === '3d') {
+                if (!global.Civix3D || typeof global.Civix3D.abrir !== 'function') {
+                    if (btn) btn.textContent = '⚠ Falta js/civix-3d.js';
+                    return;
+                }
+                var ok = global.Civix3D.abrir(actual.Pl);
+                if (!ok && btn) { var t1 = btn.textContent; btn.textContent = '⚠ No se pudo abrir el 3D'; setTimeout(function () { btn.textContent = t1; }, 2200); }
+                return;
+            }
             var m = modelo(actual.Pl);
             if (a === 'dxf') CAD.download(nombreArchivo() + '.dxf', new Blob([CAD.writeDXF(m)], { type: 'application/dxf' }));
             else if ((a === 'pdf' || a === 'png') && CAD.exportRaster) CAD.exportRaster(m, a, nombreArchivo());
