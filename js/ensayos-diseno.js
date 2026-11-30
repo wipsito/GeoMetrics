@@ -183,14 +183,14 @@
             notes: { 'Baja': 'Resistencia baja: aleaciones blandas (aluminio, cobre) o acero dulce recocido.', 'Acero estructural': 'Rango típico del acero estructural (A36 / A572).', 'Alta': 'Acero de refuerzo o de alta resistencia (por ejemplo, barras de 420 MPa de fluencia).', 'Muy alta': 'Aceros aleados o tratados térmicamente.' }
         },
         compresion: {
-            n: '02', mat: RMM, chips: ['ASTM C39', 'NTC 673'], desc: 'Resistencia a la compresión de un cilindro de concreto u otro material frágil cargado axialmente hasta la falla.',
-            steps: [['Medir cilindro', 'Diámetro d y altura h', ['rm-co-d', 'rm-co-h']], ['Refrentar y centrar', 'Caras paralelas'], ['Cargar hasta falla', 'Carga P', ['rm-co-p']], ['Resistencia', 'fc = P / A']],
-            hint: 'Carga en kN · mm', main: { id: 'rm-co-fc', sym: 'fc', unit: 'MPa', min: 0, max: 60, dec: 2, lab: 'Resistencia a compresión' },
-            sec: { 'rm-co-a': 'π · d² / 4' },
-            eq: 'fc = P / A · A = π · d² / 4',
-            sub: function () { return calc('rm-co-fc') ? 'fc = ' + f(inp('rm-co-p') * 1000, 0) + ' N / ' + txt('rm-co-a') + ' mm² = ' + txt('rm-co-fc') + ' MPa' : ''; },
-            scale: { min: 0, max: 60, segs: [[0, 21, 'Baja'], [21, 28, 'Normal'], [28, 42, 'Alta'], [42, 60, 'Muy alta']] },
-            notes: { 'Baja': 'Por debajo de 21 MPa: concreto no estructural (solados, rellenos).', 'Normal': 'Concreto estructural convencional (21–28 MPa).', 'Alta': 'Concreto de alta resistencia para columnas y elementos exigidos.', 'Muy alta': 'Concreto de muy alta resistencia; requiere diseño y control especiales.' }
+            n: '02', mat: RMM, chips: ['ASTM C39', 'NTC 673', 'Concreto'], desc: 'Cilindro de concreto comprimido entre los platos de la prensa: según la carga aplicada P, el cilindro resiste o llega a la falla (P ≥ Pu = f′c · A).',
+            steps: [['Medir cilindro', 'Diámetro d y altura h', ['rm-co-d', 'rm-co-h']], ['Datos del concreto', 'Resistencia f′c', ['rm-co-f']], ['Aplicar carga', 'Carga P con el pistón', ['rm-co-p']], ['Resultado', '¿Falla o no falla?']],
+            hint: 'Carga en kN · mm · MPa', main: { id: 'rm-co-ratio', sym: 'P / Pu', unit: '%', min: 0, max: 130, dec: 0, lab: 'Carga aplicada / capacidad' },
+            sec: { 'rm-co-a': 'π · d² / 4', 'rm-co-fc': 'P / A', 'rm-co-pu': 'f′c · A', 'rm-co-est': 'P ≥ Pu → falla' },
+            eq: 'σ = P / A · Pu = f′c · A · el cilindro falla si P ≥ Pu',
+            sub: function () { return calc('rm-co-ratio') ? 'P / Pu = ' + f(inp('rm-co-p'), 0) + ' kN / ' + txt('rm-co-pu') + ' kN = ' + txt('rm-co-ratio') + ' % → ' + txt('rm-co-est') : ''; },
+            scale: { min: 0, max: 130, segs: [[0, 100, 'Sin falla'], [100, 130, 'Falla']] },
+            notes: { 'Sin falla': 'El esfuerzo aplicado no alcanza f′c: el cilindro se acorta elásticamente y soporta la carga.', 'Falla': 'La carga alcanza la capacidad del cilindro: se forman fisuras en cono y corte y el concreto falla.' }
         },
         flexion: {
             n: '03', mat: RMM, chips: ['ASTM C78', 'NTC 2871'], desc: 'Módulo de rotura de una viga simplemente apoyada con carga al centro de la luz.',
@@ -667,7 +667,7 @@
     function sel(id) { var e = $(id); return e ? e.value : undefined; }
     var MAP2D = {
         traccion: function () { var E = R('rm-tr-E'); return { d: inp('rm-tr-d'), L0: inp('rm-tr-l0'), mat: ok(E) ? (E < 120 ? 'alum' : (R('rm-tr-su') > 600 ? 'alta' : 'a36')) : undefined }; },
-        compresion: function () { return { d: inp('rm-co-d') }; },
+        compresion: function () { return { d: inp('rm-co-d'), fc: inp('rm-co-f'), carga: inp('rm-co-p') }; },
         flexion: function () { var mr = R('rm-fl-mr'); return { L: inp('rm-fl-L'), b: inp('rm-fl-b'), h: inp('rm-fl-h'), mat: ok(mr) ? (mr <= 12 ? 'conc' : mr <= 120 ? 'madera' : 'acero') : undefined }; },
         torsion: function () { var G = R('rm-to-G'), m; if (ok(G)) { var o = { acero: 80, laton: 39, alum: 26 }; m = Object.keys(o).sort(function (a, b) { return Math.abs(o[a] - G) - Math.abs(o[b] - G); })[0]; } return { d: inp('rm-to-d'), L: inp('rm-to-L'), mat: m, sec: 'cuadrada' }; },
         dureza: function () { return { esc: sel('rm-du-esc'), hr: R('rm-du-avg') }; },
@@ -726,11 +726,10 @@
         },
         compresion: {
             post: function (P, M) {
-                var fc = R('rm-co-fc'), A = R('rm-co-a'), h = inp('rm-co-h'), Pf = inp('rm-co-p');
-                if (!ok(fc) || !ok(A)) return null;
-                var m = clone(M.m); m.fc = fc;
-                M.m = m; M.f = 1; M.A0 = A; if (ok(h)) M.H = h; M.fc = fc; M.Pmax = fc * A / 1000; M.E = m.fail === 'cone' ? 4700 * Math.sqrt(fc) : M.E;
-                return { pEnd: 1, v: ['El cilindro falla a P = ' + f1(Pf) + ' kN → fc = ' + f1(fc, 2) + ' MPa', 'fail'] };
+                if (!ok(M.fc) || !ok(M.Pmax)) return null;
+                var Pf = ok(P.carga) ? P.carga : M.Pap;
+                if (M.falla) return { pEnd: 1, v: ['El cilindro FALLA: P = ' + f1(Pf, 0) + ' kN ≥ Pu = ' + f1(M.Pmax, 0) + ' kN (f′c = ' + f1(M.fc, 0) + ' MPa)', 'fail'] };
+                return { pEnd: 1, v: ['NO FALLA: P = ' + f1(Pf, 0) + ' kN < Pu = ' + f1(M.Pmax, 0) + ' kN (' + f1(Pf / M.Pmax * 100, 0) + ' % de la capacidad)', 'ok'] };
             }
         },
         flexion: {

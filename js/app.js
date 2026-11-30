@@ -2169,6 +2169,11 @@ async function llamarIA(mensaje) {
         chatHistory.pop();
         throw new Error('Falta AI_CONFIG.backendUrl en js/config.js. Despliega el Worker y pega su URL.');
     }
+    /* Civix solo funciona con internet (la app instalada sigue sirviendo teoría y simuladores sin conexión) */
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        chatHistory.pop();
+        throw new Error('Civix necesita conexión a internet. Conéctate y vuelve a intentarlo; la teoría y los simuladores siguen funcionando sin conexión.');
+    }
 
     var response;
     try {
@@ -2204,7 +2209,9 @@ async function llamarIA(mensaje) {
         });
     } catch (networkErr) {
         chatHistory.pop();
-        throw new Error('No se pudo conectar con el servidor de Civix. Revisa backendUrl e internet.');
+        throw new Error(navigator.onLine === false
+            ? 'Civix necesita conexión a internet. Conéctate y vuelve a intentarlo.'
+            : 'No se pudo conectar con el servidor de Civix. Revisa tu conexión a internet e inténtalo de nuevo.');
     }
 
     var data = {};
@@ -3436,13 +3443,17 @@ function crearFormularioRMTraccion(modo) {
         '<label>Carga P (kN)<input type="number" id="rm-tr-p" value="45" step="0.1"></label>' +
         '<label>Alargamiento δ (mm)<input type="number" id="rm-tr-dL" value="0.12" step="0.01"></label>' +
         '<label>Carga fluencia Py (kN)<input type="number" id="rm-tr-py" value="35" step="0.1"></label>' +
-        '<label>Carga última Pu (kN)<input type="number" id="rm-tr-pu" value="55" step="0.1"></label>',
+        '<label>Carga última Pu (kN)<input type="number" id="rm-tr-pu" value="55" step="0.1"></label>' +
+        '<label>Longitud final Lf (mm) — tras la rotura<input type="number" id="rm-tr-lf" value="62" step="0.1"></label>' +
+        '<label>Diámetro final df (mm) — en la estricción<input type="number" id="rm-tr-df" value="8.9" step="0.1"></label>',
         '<div><span>Área A₀</span><strong id="rm-tr-a">—</strong><small>mm²</small></div>' +
         '<div><span>σ</span><strong id="rm-tr-s">—</strong><small>MPa</small></div>' +
         '<div><span>ε</span><strong id="rm-tr-e">—</strong><small>—</small></div>' +
         '<div><span>E</span><strong id="rm-tr-E">—</strong><small>GPa</small></div>' +
         '<div><span>σy</span><strong id="rm-tr-sy">—</strong><small>MPa</small></div>' +
-        '<div><span>σu</span><strong id="rm-tr-su">—</strong><small>MPa</small></div>',
+        '<div><span>σu</span><strong id="rm-tr-su">—</strong><small>MPa</small></div>' +
+        '<div><span>Alargamiento</span><strong id="rm-tr-el">—</strong><small>%</small></div>' +
+        '<div><span>Reducción de área</span><strong id="rm-tr-red">—</strong><small>%</small></div>',
         '<p class="login-hint">σ = P/A · ε = δ/L₀ · E = σ/ε (Beer / Hibbeler)</p>'
     );
 }
@@ -3465,7 +3476,12 @@ function calcularRMTraccion() {
     rmSet('rm-tr-E', E != null ? E.toFixed(1) : '—');
     rmSet('rm-tr-sy', sy != null ? sy.toFixed(1) : '—');
     rmSet('rm-tr-su', su != null ? su.toFixed(1) : '—');
-    window.__datosEnsayoRM.traccion = { d: d, L0: L0, A0: A0, P: P, dL: dL, sigma: sigma, eps: eps, E: E, sy: sy, su: su };
+    var Lf = rmNum('rm-tr-lf'), df = rmNum('rm-tr-df');
+    var elong = (Lf != null && Lf > 0) ? (Lf - L0) / L0 * 100 : null;
+    var redA = (df != null && df >= 0) ? (A0 - Math.PI * Math.pow(df / 2, 2)) / A0 * 100 : null;
+    rmSet('rm-tr-el', elong != null ? elong.toFixed(1) : '—');
+    rmSet('rm-tr-red', redA != null ? redA.toFixed(1) : '—');
+    window.__datosEnsayoRM.traccion = { d: d, L0: L0, A0: A0, P: P, dL: dL, sigma: sigma, eps: eps, E: E, sy: sy, su: su, Lf: Lf, df: df, alargamiento: elong, reduccionArea: redA };
     if (!window.__simRM.running) dibujarMaquinaRM('traccion', 0);
 }
 
@@ -3540,25 +3556,52 @@ function rmCurvaTraccion(sy, su, E, n) {
 }
 
 function crearFormularioRMCompresion(modo) {
-    return rmShell((modo === 'sim' ? 'Simulador' : 'Ensayo') + ' de Compresión', 'compresion', modo,
-        '<label>Diámetro d (mm)<input type="number" id="rm-co-d" value="100" step="0.1"></label>' +
-        '<label>Altura h (mm)<input type="number" id="rm-co-h" value="200" step="0.1"></label>' +
-        '<label>Carga de falla P (kN)<input type="number" id="rm-co-p" value="450" step="0.1"></label>',
+    return rmShell((modo === 'sim' ? 'Simulador' : 'Ensayo') + ' de Compresión del concreto', 'compresion', modo,
+        '<label>Diámetro del cilindro d (mm)<input type="number" id="rm-co-d" value="100" step="0.1"></label>' +
+        '<label>Altura del cilindro h (mm)<input type="number" id="rm-co-h" value="200" step="0.1"></label>' +
+        '<label>Resistencia del concreto f′c (MPa)<input type="number" id="rm-co-f" value="28" step="0.5" min="10" max="60"></label>' +
+        '<label>Carga aplicada P (kN)<input type="number" id="rm-co-p" value="250" step="1" min="0"></label>' +
+        '<label>Acortamiento Δh medido (mm) (opcional)<input type="number" id="rm-co-dh" value="0.4" step="0.01"></label>',
+        '<div><span>P / Pu</span><strong id="rm-co-ratio">—</strong><small>%</small></div>' +
+        '<div><span>Estado del cilindro</span><strong id="rm-co-est">—</strong></div>' +
         '<div><span>Área A</span><strong id="rm-co-a">—</strong><small>mm²</small></div>' +
-        '<div><span>fc</span><strong id="rm-co-fc">—</strong><small>MPa</small></div>',
-        '<p class="login-hint">fc = P / A · cilindro en prensa / UTM</p>'
+        '<div><span>Esfuerzo aplicado σ = P/A</span><strong id="rm-co-fc">—</strong><small>MPa</small></div>' +
+        '<div><span>Capacidad Pu = f′c·A</span><strong id="rm-co-pu">—</strong><small>kN</small></div>' +
+        '<div><span>Relación h/d</span><strong id="rm-co-hd">—</strong><small>—</small></div>' +
+        '<div><span>f′c corregido (h/d)</span><strong id="rm-co-fcc">—</strong><small>MPa</small></div>' +
+        '<div><span>Deformación ε</span><strong id="rm-co-e">—</strong><small>—</small></div>',
+        '<p class="login-hint">Material de prueba: concreto. σ = P / A · Pu = f′c · A · el cilindro falla (cono y corte) si P ≥ Pu; si P &lt; Pu solo se acorta elásticamente.</p>'
     );
 }
 function calcularRMCompresion() {
     var err = document.getElementById('rm-co-error');
     if (err) err.textContent = '';
-    var d = rmNum('rm-co-d'), h = rmNum('rm-co-h'), P = rmNum('rm-co-p');
-    if (!d || !P || d <= 0) { if (err) err.textContent = 'Datos inválidos'; return; }
-    var A = Math.PI * Math.pow(d / 2, 2);
-    var fc = (P * 1000) / A;
+    var d = rmNum('rm-co-d'), h = rmNum('rm-co-h'), P = rmNum('rm-co-p'), fcEsp = rmNum('rm-co-f');
+    if (!d || d <= 0 || P == null || P < 0 || !fcEsp || fcEsp <= 0) { if (err) err.textContent = 'Ingresa diámetro, f′c y carga P válidos'; return; }
+    var A = Math.PI * Math.pow(d / 2, 2);            // mm²
+    var sigma = (P * 1000) / A;                      // MPa
+    var Pu = fcEsp * A / 1000;                       // kN
+    var ratio = P / Pu * 100;
+    var falla = P >= Pu;
+    // ASTM C39: si h/d < 1.75 se corrige la resistencia (1.75→0.98 · 1.50→0.96 · 1.25→0.93 · 1.00→0.87)
+    var hd = (h != null && h > 0) ? h / d : null, fcc = null;
+    if (hd != null) {
+        var tb = [[1.0, 0.87], [1.25, 0.93], [1.5, 0.96], [1.75, 0.98], [2.0, 1.0]], fac = 1;
+        if (hd < 1.0) fac = 0.87; else if (hd < 2.0) { for (var q = 0; q < tb.length - 1; q++) { if (hd >= tb[q][0] && hd <= tb[q + 1][0]) { fac = tb[q][1] + (tb[q + 1][1] - tb[q][1]) * (hd - tb[q][0]) / (tb[q + 1][0] - tb[q][0]); break; } } }
+        fcc = fcEsp * fac;
+    }
+    var dh = rmNum('rm-co-dh'), epsC = (dh != null && h > 0) ? dh / h : null;
+    rmSet('rm-co-ratio', ratio.toFixed(0));
+    rmSet('rm-co-est', falla ? 'FALLA' : 'NO FALLA');
     rmSet('rm-co-a', A.toFixed(1));
-    rmSet('rm-co-fc', fc.toFixed(2));
-    window.__datosEnsayoRM.compresion = { d: d, h: h, P: P, A: A, fc: fc };
+    rmSet('rm-co-fc', sigma.toFixed(2));
+    rmSet('rm-co-pu', Pu.toFixed(1));
+    rmSet('rm-co-hd', hd != null ? hd.toFixed(2) : '—');
+    rmSet('rm-co-fcc', fcc != null ? fcc.toFixed(2) : '—');
+    rmSet('rm-co-e', epsC != null ? epsC.toFixed(5) : '—');
+    var est = document.getElementById('rm-co-est');
+    if (est) est.style.color = falla ? '#f87171' : '#4ade80';
+    window.__datosEnsayoRM.compresion = { d: d, h: h, P: P, A: A, fc: fcEsp, sigma: sigma, Pu: Pu, falla: falla, hd: hd, fcCorregido: fcc, dh: dh, eps: epsC };
     if (!window.__simRM.running) dibujarMaquinaRM('compresion', 0);
 }
 
@@ -3567,10 +3610,13 @@ function crearFormularioRMFlexion(modo) {
         '<label>Luz L (mm)<input type="number" id="rm-fl-L" value="300" step="1"></label>' +
         '<label>Ancho b (mm)<input type="number" id="rm-fl-b" value="100" step="0.1"></label>' +
         '<label>Altura h (mm)<input type="number" id="rm-fl-h" value="100" step="0.1"></label>' +
-        '<label>Carga de falla P (kN)<input type="number" id="rm-fl-p" value="25" step="0.1"></label>',
+        '<label>Carga de falla P (kN)<input type="number" id="rm-fl-p" value="25" step="0.1"></label>' +
+        '<label>Flecha al centro δ (mm) — a una carga P₁<input type="number" id="rm-fl-dl" value="0.35" step="0.01"></label>' +
+        '<label>Carga P₁ de esa flecha (kN)<input type="number" id="rm-fl-p1" value="10" step="0.1"></label>',
         '<div><span>M máx</span><strong id="rm-fl-m">—</strong><small>N·mm</small></div>' +
         '<div><span>I</span><strong id="rm-fl-i">—</strong><small>mm⁴</small></div>' +
-        '<div><span>Mr</span><strong id="rm-fl-mr">—</strong><small>MPa</small></div>',
+        '<div><span>Mr</span><strong id="rm-fl-mr">—</strong><small>MPa</small></div>' +
+        '<div><span>Módulo E</span><strong id="rm-fl-E">—</strong><small>GPa</small></div>',
         '<p class="login-hint">M = PL/4 · Mr = Mc/I</p>'
     );
 }
@@ -3585,7 +3631,11 @@ function calcularRMFlexion() {
     rmSet('rm-fl-m', M.toFixed(0));
     rmSet('rm-fl-i', I.toFixed(0));
     rmSet('rm-fl-mr', Mr.toFixed(2));
-    window.__datosEnsayoRM.flexion = { L: L, b: b, h: h, P: P, M: M, I: I, Mr: Mr };
+    // δ = P₁·L³ / (48·E·I)  →  E = P₁·L³ / (48·I·δ)
+    var dl = rmNum('rm-fl-dl'), P1 = rmNum('rm-fl-p1'), Ef = null;
+    if (dl != null && dl > 0 && P1 != null && P1 > 0) Ef = (P1 * 1000 * Math.pow(L, 3)) / (48 * I * dl) / 1000;
+    rmSet('rm-fl-E', Ef != null ? Ef.toFixed(1) : '—');
+    window.__datosEnsayoRM.flexion = { L: L, b: b, h: h, P: P, M: M, I: I, Mr: Mr, delta: dl, P1: P1, E: Ef };
     if (!window.__simRM.running) dibujarMaquinaRM('flexion', 0);
 }
 
@@ -3624,24 +3674,32 @@ function calcularRMTorsion() {
 
 function crearFormularioRMDureza(modo) {
     return rmShell((modo === 'sim' ? 'Simulador' : 'Ensayo') + ' de Dureza Rockwell', 'dureza', modo,
-        '<label>Escala<select id="rm-du-esc"><option value="C">HRC</option><option value="B">HRB</option></select></label>' +
+        '<label>Escala<select id="rm-du-esc"><option value="C">HRC · diamante 150 kgf</option><option value="B">HRB · bola 1/16 in 100 kgf</option><option value="A">HRA · diamante 60 kgf</option></select></label>' +
         '<label>Lectura 1<input type="number" id="rm-du-1" value="32" step="0.5"></label>' +
         '<label>Lectura 2<input type="number" id="rm-du-2" value="33" step="0.5"></label>' +
-        '<label>Lectura 3<input type="number" id="rm-du-3" value="31.5" step="0.5"></label>',
+        '<label>Lectura 3<input type="number" id="rm-du-3" value="31.5" step="0.5"></label>' +
+        '<label>Lectura 4 (opcional)<input type="number" id="rm-du-4" value="32.5" step="0.5"></label>' +
+        '<label>Lectura 5 (opcional)<input type="number" id="rm-du-5" value="32" step="0.5"></label>',
         '<div><span>Promedio</span><strong id="rm-du-avg">—</strong></div>' +
-        '<div><span>Escala</span><strong id="rm-du-sc">—</strong></div>',
+        '<div><span>Escala</span><strong id="rm-du-sc">—</strong></div>' +
+        '<div><span>Desv. estándar</span><strong id="rm-du-sd">—</strong></div>' +
+        '<div><span>Penetrador · carga</span><strong id="rm-du-pen">—</strong></div>',
         '<p class="login-hint">Durómetro Rockwell · promedio de lecturas</p>'
     );
 }
 function calcularRMDureza() {
-    var v1 = rmNum('rm-du-1'), v2 = rmNum('rm-du-2'), v3 = rmNum('rm-du-3');
+    var v1 = rmNum('rm-du-1'), v2 = rmNum('rm-du-2'), v3 = rmNum('rm-du-3'), v4 = rmNum('rm-du-4'), v5 = rmNum('rm-du-5');
     var esc = (document.getElementById('rm-du-esc') || {}).value || 'C';
-    var vals = [v1, v2, v3].filter(function(v) { return v != null; });
+    var vals = [v1, v2, v3, v4, v5].filter(function(v) { return v != null; });
     if (!vals.length) return;
     var avg = vals.reduce(function(a, b) { return a + b; }, 0) / vals.length;
     rmSet('rm-du-avg', avg.toFixed(1));
     rmSet('rm-du-sc', 'HR' + esc);
-    window.__datosEnsayoRM.dureza = { escala: 'HR' + esc, lecturas: vals, promedio: avg };
+    var sd = vals.length > 1 ? Math.sqrt(vals.reduce(function(a, b) { return a + (b - avg) * (b - avg); }, 0) / (vals.length - 1)) : 0;
+    var PEN = { A: 'Diamante · 60 kgf', B: 'Bola 1/16 in · 100 kgf', C: 'Diamante · 150 kgf' };
+    rmSet('rm-du-sd', sd.toFixed(2));
+    rmSet('rm-du-pen', PEN[esc] || '—');
+    window.__datosEnsayoRM.dureza = { escala: 'HR' + esc, lecturas: vals, promedio: avg, desviacion: sd };
     if (!window.__simRM.running) dibujarMaquinaRM('dureza', 0);
 }
 
@@ -6059,23 +6117,43 @@ function crearFormularioCorteDirecto() {
     <p class="login-hint">Ingresa σn y τ en kPa. Envolvente: τ = c + σn·tan(φ) → c = τ − σn·tan(φ)</p>
     <div class="laboratorio-panel">
       <div class="datos-panel">
-        <h4>Datos de la caja</h4>
-        <label>Área de la muestra A (m²) — opcional / referencia</label>
+        <h4>Datos de la caja y del ensayo</h4>
+        <label>Área de la muestra A (m²)</label>
         <input type="number" id="cd-area" value="0.0036" step="0.0001" min="0.0001">
-        <p class="login-hint" style="margin:4px 0 8px;">Si tienes la fuerza N en kN: σn (kPa) = N / A. Aquí introduces ya el esfuerzo σn.</p>
+        <p class="login-hint" style="margin:4px 0 8px;">Caja de 60 × 60 mm → A = 0.0036 m². Si dejas σn o τ vacíos y escribes la fuerza (N o Ph), se calculan como σn = N / A y τ = Ph / A.</p>
+        <label>Tipo de ensayo</label>
+        <select id="cd-tipo"><option value="CD">CD — consolidado drenado</option><option value="CU">CU — consolidado no drenado</option><option value="UU">UU — no consolidado no drenado</option></select>
+        <label>Velocidad de corte (mm/min)</label>
+        <input type="number" id="cd-vel" value="0.5" step="0.01" min="0.001">
+        <label>Altura inicial de la muestra (mm)</label>
+        <input type="number" id="cd-h0" value="25" step="0.1" min="1">
+        <label>Humedad de la muestra w (%)</label>
+        <input type="number" id="cd-w" step="0.1" min="0" placeholder="Ej. 18.5">
         <h4>Puntos de falla (mín. 2, ideal 3)</h4>
         <label>Ensayo 1 — σn (kPa)</label>
         <input type="number" id="cd-pv1" placeholder="Ej. ` + f2(sn1) + `" step="0.01">
         <label>Ensayo 1 — τ última (kPa)</label>
         <input type="number" id="cd-ph1" placeholder="Ej. ` + f2(t1) + `" step="0.01">
+        <label>Ensayo 1 — fuerza normal N (kN) (opcional)</label>
+        <input type="number" id="cd-n1" step="0.001" placeholder="Ej. ` + f2(sn1 * 0.0036) + `">
+        <label>Ensayo 1 — fuerza cortante Ph (kN) (opcional)</label>
+        <input type="number" id="cd-f1" step="0.001" placeholder="Ej. ` + f2(t1 * 0.0036) + `">
         <label>Ensayo 2 — σn (kPa)</label>
         <input type="number" id="cd-pv2" placeholder="Ej. ` + f2(sn2) + `" step="0.01">
         <label>Ensayo 2 — τ última (kPa)</label>
         <input type="number" id="cd-ph2" placeholder="Ej. ` + f2(t2) + `" step="0.01">
+        <label>Ensayo 2 — fuerza normal N (kN) (opcional)</label>
+        <input type="number" id="cd-n2" step="0.001" placeholder="Ej. ` + f2(sn2 * 0.0036) + `">
+        <label>Ensayo 2 — fuerza cortante Ph (kN) (opcional)</label>
+        <input type="number" id="cd-f2" step="0.001" placeholder="Ej. ` + f2(t2 * 0.0036) + `">
         <label>Ensayo 3 — σn (kPa) (opcional)</label>
         <input type="number" id="cd-pv3" placeholder="Ej. ` + f2(sn3) + `" step="0.01">
         <label>Ensayo 3 — τ última (kPa)</label>
         <input type="number" id="cd-ph3" placeholder="Ej. ` + f2(t3) + `" step="0.01">
+        <label>Ensayo 3 — fuerza normal N (kN) (opcional)</label>
+        <input type="number" id="cd-n3" step="0.001" placeholder="Ej. ` + f2(sn3 * 0.0036) + `">
+        <label>Ensayo 3 — fuerza cortante Ph (kN) (opcional)</label>
+        <input type="number" id="cd-f3" step="0.001" placeholder="Ej. ` + f2(t3 * 0.0036) + `">
         <div class="botones-calculo">
           <button class="btn-calcular" onclick="calcularCorteDirecto()">CALCULAR</button>
           <button class="btn-calcular btn-guardar-datos" onclick="guardarDatosEnsayoMS2('corte')">GUARDAR DATOS</button>
@@ -6120,6 +6198,9 @@ function calcularCorteDirecto() {
         // cd-ph = τ en kPa (esfuerzo cortante de falla)
         var snKPa = parse('cd-pv' + i);
         var tauKPa = parse('cd-ph' + i);
+        var Nkn = parse('cd-n' + i), Phkn = parse('cd-f' + i);
+        if (snKPa == null && Nkn != null) snKPa = Nkn / A_m2;      // σn = N / A  (kN/m² = kPa)
+        if (tauKPa == null && Phkn != null) tauKPa = Phkn / A_m2;  // τ = Ph / A
         if (snKPa != null && tauKPa != null && snKPa > 0 && tauKPa > 0) {
             pts.push({ sn: snKPa, t: tauKPa, tau: tauKPa });
         }
@@ -6206,7 +6287,8 @@ function calcularCorteDirecto() {
     }
     window.__datosEnsayoMS2 = window.__datosEnsayoMS2 || {};
     window.__datosEnsayoMS2.corte = {
-        pts: pts, c: c, cReg: cReg, phi: phiShow, A: A_m2, avgS1: avgS1, avgS3: avgS3, unidades: 'kPa'
+        pts: pts, c: c, cReg: cReg, phi: phiShow, A: A_m2, avgS1: avgS1, avgS3: avgS3, unidades: 'kPa',
+        tipo: (document.getElementById('cd-tipo') || {}).value || 'CD', vel: parse('cd-vel'), h0: parse('cd-h0'), w: parse('cd-w')
     };
 }
 
@@ -7946,6 +8028,14 @@ function crearFormularioInconfinada() {
         <input type="number" id="uc-d" placeholder="Ej. ` + f1(D) + `" step="0.1">
         <label>Altura L0 (mm)</label>
         <input type="number" id="uc-l0" placeholder="Ej. ` + f1(L0) + `" step="0.1">
+        <label>Masa de la probeta (g) (opcional)</label>
+        <input type="number" id="uc-m" step="0.01" placeholder="Ej. ` + f1(Math.PI * Math.pow(D / 20, 2) * (L0 / 10) * 1.85) + `">
+        <label>Humedad w (%) (opcional)</label>
+        <input type="number" id="uc-w" step="0.1" placeholder="Ej. 24.5">
+        <label>qu de la muestra remoldada (kPa) (opcional — sensibilidad)</label>
+        <input type="number" id="uc-qur" step="0.1" placeholder="Ej. 8.0">
+        <label>Velocidad de deformación (%/min)</label>
+        <input type="number" id="uc-vel" value="1" step="0.1" min="0.1">
         <h4>Lecturas (deformación y carga)</h4>
         <p class="login-hint">Pares ΔL (mm) y carga P (N). Al menos 4 puntos hasta falla; con 8–10 lecturas la curva queda mejor definida alrededor del pico.</p>
         <label>ΔL1, P1</label>
@@ -7983,6 +8073,9 @@ function crearFormularioInconfinada() {
         <div class="resultados-secundarios">
           <div><span>cu = qu/2</span><strong id="uc-cu">—</strong><small>kPa</small></div>
           <div><span>ε en falla</span><strong id="uc-ef">—</strong><small>%</small></div>
+          <div><span>γ húmedo</span><strong id="uc-gam">—</strong><small>kN/m³</small></div>
+          <div><span>γ seco</span><strong id="uc-gd">—</strong><small>kN/m³</small></div>
+          <div><span>Sensibilidad St</span><strong id="uc-st">—</strong></div>
         </div>
         <div class="interpretacion">
           <span>INTERPRETACIÓN</span>
@@ -8025,7 +8118,14 @@ function calcularInconfinada() {
     document.getElementById('uc-cu').textContent = cu.toFixed(1);
     document.getElementById('uc-ef').textContent = peak.eps.toFixed(1);
     document.getElementById('uc-interp').textContent = 'Resistencia a la compresión inconfinada qu = ' + qu.toFixed(1) + ' kPa. Cohesión no drenada cu = ' + cu.toFixed(1) + ' kPa (φ ≈ 0).';
-    window.__datosEnsayoMS2.inconfinada = { pts: pts, qu: qu, cu: cu, peak: peak, d: d, L0: L0 };
+    var mU = parse('uc-m'), wU = parse('uc-w'), qur = parse('uc-qur');
+    var gam = (mU != null && mU > 0) ? (mU / 1000 * 9.81) / (A0_m2 * (L0 / 1000)) : null;   // kN/m³
+    var gd = (gam != null && wU != null && wU >= 0) ? gam / (1 + wU / 100) : null;
+    var St = (qur != null && qur > 0) ? qu / qur : null;
+    document.getElementById('uc-gam').textContent = gam != null ? gam.toFixed(2) : '—';
+    document.getElementById('uc-gd').textContent = gd != null ? gd.toFixed(2) : '—';
+    document.getElementById('uc-st').textContent = St != null ? St.toFixed(1) : '—';
+    window.__datosEnsayoMS2.inconfinada = { pts: pts, qu: qu, cu: cu, peak: peak, d: d, L0: L0, gamma: gam, gammaD: gd, St: St, w: wU, vel: parse('uc-vel') };
 }
 
 function graficaInconfinada() {
@@ -8088,7 +8188,13 @@ function crearFormularioConsolidacionMS2() {
         <h4>Datos iniciales</h4>
         <label>Altura inicial H0 (mm)</label>
         <input type="number" id="co-h0" placeholder="Ej. ` + f2(H0) + `" step="0.01">
-        <label>Relación de vacíos inicial e0</label>
+        <label>Diámetro del anillo (mm)</label>
+        <input type="number" id="co-d" value="63.5" step="0.1" min="1">
+        <label>Gravedad específica Gs</label>
+        <input type="number" id="co-gs" step="0.001" placeholder="Ej. 2.68">
+        <label>Humedad inicial w0 (%)</label>
+        <input type="number" id="co-w0" step="0.1" placeholder="Ej. ` + f2(e0 / 2.68 * 100) + `">
+        <label>Relación de vacíos inicial e0 (si no la das: e0 = w0·Gs/100, saturada)</label>
         <input type="number" id="co-e0" placeholder="Ej. ` + f3(e0) + `" step="0.001">
         <h4>Incrementos de carga (σ' en kPa y e final)</h4>
         <label>σ'1 , e1</label>
@@ -8127,6 +8233,9 @@ function crearFormularioConsolidacionMS2() {
         <div class="resultados-secundarios">
           <div><span>Cv</span><strong id="co-cv">—</strong><small>mm²/min</small></div>
           <div><span>σ'p est.</span><strong id="co-pc">—</strong><small>kPa</small></div>
+          <div><span>Cr (recompresión)</span><strong id="co-cr">—</strong></div>
+          <div><span>e0 usada</span><strong id="co-e0u">—</strong></div>
+          <div><span>k (permeabilidad)</span><strong id="co-k">—</strong><small>m/s</small></div>
         </div>
         <div class="interpretacion">
           <span>INTERPRETACIÓN</span>
@@ -8147,6 +8256,8 @@ function crearFormularioConsolidacionMS2() {
 function calcularConsolidacionMS2() {
     setError('co-error', '');
     var e0 = parse('co-e0');
+    var gsC = parse('co-gs'), w0C = parse('co-w0');
+    if (e0 == null && gsC != null && w0C != null) e0 = gsC * w0C / 100;   // suelo saturado: e0 = w·Gs
     var pts = [];
     for (var i = 1; i <= 8; i++) {
         var s = parse('co-s' + i), e = parse('co-e' + i);
@@ -8165,11 +8276,22 @@ function calcularConsolidacionMS2() {
         // Cv = 0.197 * Hdr^2 / t50  (Tv50≈0.197)
         Cv = 0.197 * hdr * hdr / t50;
     }
+    // Cr: pendiente del primer tramo (recompresión) y k = Cv·mv·γw con mv del último incremento
+    var Cr = null;
+    if (pts.length >= 3) { var a1 = pts[0], a2 = pts[1]; Cr = Math.abs((a1.e - a2.e) / (Math.log10(a2.s) - Math.log10(a1.s))); }
+    var kP = null;
+    if (Cv != null) {
+        var mv = Math.abs(p1.e - p2.e) / ((1 + p1.e) * (p2.s - p1.s));                 // 1/kPa
+        kP = (Cv * 1e-6 / 60) * mv * 9.81;                                            // mm²/min → m²/s ; γw = 9.81 kN/m³
+    }
+    document.getElementById('co-cr').textContent = Cr != null ? Cr.toFixed(3) : '—';
+    document.getElementById('co-e0u').textContent = e0 != null ? e0.toFixed(3) : '—';
+    document.getElementById('co-k').textContent = kP != null ? kP.toExponential(2) : '—';
     document.getElementById('co-cc').textContent = Cc.toFixed(3);
     document.getElementById('co-cv').textContent = Cv != null ? Cv.toFixed(3) : '—';
     document.getElementById('co-pc').textContent = pc.toFixed(1);
     document.getElementById('co-interp').textContent = 'Cc ≈ ' + Cc.toFixed(3) + (Cv != null ? (' · Cv ≈ ' + Cv.toFixed(3) + ' mm²/min') : '') + ' · σ\'p aproximada ≈ ' + pc.toFixed(1) + ' kPa. Usa Casagrande en el informe para σ\'p preciso.';
-    window.__datosEnsayoMS2.consolidacion = { pts: pts, Cc: Cc, Cv: Cv, pc: pc, e0: e0 };
+    window.__datosEnsayoMS2.consolidacion = { pts: pts, Cc: Cc, Cv: Cv, pc: pc, e0: e0, Cr: Cr, k: kP, Gs: gsC, w0: w0C };
 }
 
 function graficaConsolidacionMS2() {
@@ -8728,21 +8850,39 @@ function crearFormularioTriaxial() {
           <option value="CU" selected>CU — consolidado no drenado</option>
           <option value="CD">CD — consolidado drenado</option>
         </select>
+        <h4>Probeta</h4>
+        <label>Diámetro de la probeta (mm)</label>
+        <input type="number" id="tx-d" value="38" step="0.1" min="1">
+        <label>Altura de la probeta (mm)</label>
+        <input type="number" id="tx-h" value="76" step="0.1" min="1">
+        <p class="login-hint">Si dejas σ₁ vacío y escribes la carga desviadora P, se calcula σ₁ = σ₃ + P / A. Con presión de poros u (CU) se obtienen los parámetros efectivos c′ y φ′.</p>
         <h4>Ensayo 1</h4>
         <label>σ₃ (kPa)</label>
         <input type="number" id="tx-s3-1" placeholder="Ej. ` + f0(s3s[0]) + `" step="1">
         <label>σ₁ en falla (kPa)</label>
         <input type="number" id="tx-s1-1" placeholder="Ej. ` + f0(s1s[0]) + `" step="1">
+        <label>Carga desviadora P en falla (kN) (opcional)</label>
+        <input type="number" id="tx-p-1" step="0.001" placeholder="Ej. 0.45">
+        <label>Presión de poros u en falla (kPa) (opcional)</label>
+        <input type="number" id="tx-u-1" step="0.1" placeholder="Ej. 40">
         <h4>Ensayo 2</h4>
         <label>σ₃ (kPa)</label>
         <input type="number" id="tx-s3-2" placeholder="Ej. ` + f0(s3s[1]) + `" step="1">
         <label>σ₁ en falla (kPa)</label>
         <input type="number" id="tx-s1-2" placeholder="Ej. ` + f0(s1s[1]) + `" step="1">
+        <label>Carga desviadora P en falla (kN) (opcional)</label>
+        <input type="number" id="tx-p-2" step="0.001" placeholder="Ej. 0.45">
+        <label>Presión de poros u en falla (kPa) (opcional)</label>
+        <input type="number" id="tx-u-2" step="0.1" placeholder="Ej. 40">
         <h4>Ensayo 3 (opcional)</h4>
         <label>σ₃ (kPa)</label>
         <input type="number" id="tx-s3-3" placeholder="Ej. ` + f0(s3s[2]) + `" step="1">
         <label>σ₁ en falla (kPa)</label>
         <input type="number" id="tx-s1-3" placeholder="Ej. ` + f0(s1s[2]) + `" step="1">
+        <label>Carga desviadora P en falla (kN) (opcional)</label>
+        <input type="number" id="tx-p-3" step="0.001" placeholder="Ej. 0.45">
+        <label>Presión de poros u en falla (kPa) (opcional)</label>
+        <input type="number" id="tx-u-3" step="0.1" placeholder="Ej. 40">
         <div class="botones-calculo">
           <button class="btn-calcular" onclick="calcularTriaxial()">CALCULAR</button>
           <button class="btn-calcular btn-guardar-datos" onclick="guardarDatosEnsayoMS2('triaxial')">GUARDAR DATOS</button>
@@ -8777,9 +8917,12 @@ function crearFormularioTriaxial() {
 
 function calcularTriaxial() {
     setError('tx-error', '');
-    var pts = [];
+    var pts = [], usaEfectivos = false;
     for (var i = 1; i <= 3; i++) {
         var s3 = parse('tx-s3-' + i), s1 = parse('tx-s1-' + i);
+        var dTx = parse('tx-d'), Ptx = parse('tx-p-' + i), uTx = parse('tx-u-' + i);
+        if (s1 == null && s3 != null && Ptx != null && dTx > 0) s1 = s3 + Ptx / (Math.PI * Math.pow(dTx / 1000, 2) / 4);
+        if (uTx != null && uTx > 0 && s3 != null && s1 != null) { s3 = s3 - uTx; s1 = s1 - uTx; usaEfectivos = true; }
         if (s3 != null && s1 != null && s1 > s3) {
             var p = (s1 + s3) / 2; // center
             var R = (s1 - s3) / 2;
@@ -8806,8 +8949,8 @@ function calcularTriaxial() {
     document.getElementById('tx-phi').textContent = phi.toFixed(1) + '°';
     document.getElementById('tx-c').textContent = c.toFixed(1);
     document.getElementById('tx-n').textContent = String(n);
-    document.getElementById('tx-eq').textContent = 'τ = ' + c.toFixed(1) + ' + σ·tan(' + phi.toFixed(1) + '°)  ·  Tipo ' + tipo;
-    window.__datosEnsayoMS2.triaxial = { pts: pts, c: c, phi: phi, tipo: tipo };
+    document.getElementById('tx-eq').textContent = 'τ = ' + c.toFixed(1) + ' + σ·tan(' + phi.toFixed(1) + '°)  ·  Tipo ' + tipo + (usaEfectivos ? '  ·  esfuerzos efectivos (c′, φ′)' : '');
+    window.__datosEnsayoMS2.triaxial = { pts: pts, c: c, phi: phi, tipo: tipo, efectivos: usaEfectivos, d: parse('tx-d'), h: parse('tx-h') };
 }
 
 function graficaTriaxial() {
