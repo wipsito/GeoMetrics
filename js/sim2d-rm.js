@@ -196,9 +196,9 @@
         desc: 'Prensa hidráulica: comprime un cilindro hasta la falla (cono, barril, aplastamiento o corte); curva σ–ε y módulo E.',
         chips: ['f′c', 'E', 'Falla', 'σ – ε'],
         fields: [
-            { id: 'mat', type: 'select', label: 'Material', value: 'conc', options: Object.keys(CMAT).map(function (k) { return [k, CMAT[k].n]; }) },
-            { id: 'f', label: 'Resistencia relativa', unit: '%', min: 70, max: 130, step: 1, value: 100, dec: 0 },
-            { id: 'd', label: 'Diámetro del cilindro', unit: 'mm', min: 50, max: 160, step: 1, value: 100, dec: 0 }
+            { id: 'fc', label: 'Resistencia del concreto f′c', unit: 'MPa', min: 10, max: 60, step: 1, value: 28, dec: 0 },
+            { id: 'd', label: 'Diámetro del cilindro', unit: 'mm', min: 50, max: 160, step: 1, value: 100, dec: 0 },
+            { id: 'carga', label: 'Carga aplicada P', unit: 'kN', min: 0, max: 1500, step: 5, value: 250, dec: 0 }
         ],
         readouts: [
             { k: 'eps', label: 'ε', unit: '%', dec: 3 },
@@ -209,29 +209,31 @@
         ],
         fromData: null,
         model: function (P) {
-            var m = CMAT[P.mat], f = P.f / 100, pts = [], i, A0 = Math.PI * P.d * P.d / 4, Hh = m.ratio * P.d;
-            for (i = 0; i <= 200; i++) { var e = m.end * i / 200; pts.push({ x: e * 100, y: sigC(m, f, e) }); }
-            var fcm = m.fc * f, E = m.fail === 'barrel' ? m.E : (m.fail === 'cone' ? 4700 * Math.sqrt(fcm) : m.E * (0.8 + 0.2 * f));
-            return { m: m, f: f, pts: pts, A0: A0, H: Hh, fc: fcm, Pmax: fcm * A0 / 1000, E: E, epeak: m.fail === 'barrel' ? 0 : m.e0 };
+            // Solo concreto. La carga aplicada decide si el cilindro llega a la falla o se queda en la rama de carga.
+            var m = CMAT.conc, fcm = P.fc, f = fcm / m.fc, pts = [], i, A0 = Math.PI * P.d * P.d / 4, Hh = m.ratio * P.d;
+            var Pmax = fcm * A0 / 1000, Pap = isFinite(P.carga) ? Math.max(0, P.carga) : Infinity;
+            var falla = Pap >= Pmax, eStop = m.end;
+            if (!falla) { var r = Math.min(1, Pap * 1000 / A0 / fcm); eStop = Math.max(1e-6, m.e0 * (1 - Math.sqrt(1 - r))); }
+            for (i = 0; i <= 200; i++) { var e = eStop * i / 200; pts.push({ x: e * 100, y: sigC(m, f, e) }); }
+            return { m: m, f: f, pts: pts, A0: A0, H: Hh, fc: fcm, Pmax: Pmax, E: 4700 * Math.sqrt(fcm), epeak: m.e0, Pap: Pap, falla: falla, eStop: eStop };
         },
         at: function (P, M, p) {
-            var m = M.m, e = p * m.end, sig = sigC(m, M.f, e), fail = m.fail === 'barrel' ? clamp((e - 0.04) / 0.1, 0, 1) : clamp((e - m.e0) / (m.e0 * 0.35), 0, 1);
-            var fase = m.fail === 'barrel' ? (e < M.fc / m.E ? 'Elástica' : 'Fluencia / abarrilamiento') : (e < m.e0 ? 'Carga' : (fail < 1 ? 'Falla' : 'Post-pico'));
-            return { e: e, eps: e * 100, sig: sig, Pk: sig * M.A0 / 1000, dL: e * M.H, fail: fail, fase: fase };
+            var m = M.m, e = p * M.eStop, sig = sigC(m, M.f, e), fail = M.falla ? clamp((e - m.e0) / (m.e0 * 0.35), 0, 1) : 0;
+            var fase = M.falla ? (e < m.e0 ? 'Carga' : (fail < 1 ? 'Falla' : 'Post-pico')) : (p < 0.999 ? 'Carga' : 'Sostiene la carga');
+            return { e: e, eps: e * 100, sig: sig, Pk: sig * M.A0 / 1000, dL: e * M.H, fail: fail, fase: fase, falla: M.falla };
         },
         estado: function (S, p) {
             if (p <= 0) return { txt: 'Listo', cls: '' };
-            if (p >= 1) return { txt: 'Ensayo finalizado', cls: 'is-done' };
+            if (p >= 1) return S.falla ? { txt: 'El cilindro falló', cls: 'is-fail' } : { txt: 'No falla · P < Pu', cls: 'is-done' };
             return S.fail > 0.02 ? { txt: S.fase, cls: 'is-fail' } : { txt: S.fase, cls: 'is-run' };
         },
         summary: function (P, M) {
-            var m = M.m, lbl = m.fail === 'barrel' ? 'σ fluencia' : 'σ máx (f′c)';
             return [
-                { label: lbl, value: fmt(M.fc, 1), unit: 'MPa', hi: true },
-                { label: 'Módulo E', value: fmt(M.E / 1000, 1), unit: 'GPa', hi: true },
-                { label: 'Carga máxima', value: fmt(M.Pmax, 0), unit: 'kN' },
-                { label: 'Área', value: fmt(M.A0 / 100, 1), unit: 'cm²' },
-                { label: 'Tipo de falla', value: { cone: 'Cono y corte', barrel: 'Abarrilamiento', crush: 'Aplastamiento', shear: 'Corte a 45°' }[m.fail], unit: '' }
+                { label: 'f′c del concreto', value: fmt(M.fc, 1), unit: 'MPa', hi: true },
+                { label: 'Capacidad Pu = f′c·A', value: fmt(M.Pmax, 0), unit: 'kN', hi: true },
+                { label: 'Carga aplicada P', value: fmt(M.Pap, 0), unit: 'kN' },
+                { label: 'Módulo E', value: fmt(M.E / 1000, 1), unit: 'GPa' },
+                { label: 'Resultado', value: M.falla ? 'FALLA (cono y corte)' : 'NO FALLA', unit: '' }
             ];
         },
         stage: function (ctx, W, Ht, P, M, S, p, tick) {
@@ -242,18 +244,23 @@
             H.steel(ctx, cx - 170, 40, 16, 368, 3, true); H.steel(ctx, cx + 154, 40, 16, 368, 3, true);
             H.steel(ctx, cx - 190, 28, 380, 26, 6);
             H.label(ctx, 'PRENSA HIDRÁULICA · 1000 kN', cx, 427, { align: 'center', size: 9.5, color: '#cbd5e1', weight: '800' });
-            var shortening = clamp(S.e * M.H / M.H, 0, 0.28) * h0 * 2.2, top = 120, h = h0 - Math.min(shortening, h0 * 0.35);
+            var shortening = Math.min(S.e / m.e0, 1.8) * h0 * 0.075, top = 120, h = h0 - Math.min(shortening, h0 * 0.35);
             var bot = top + h;
             H.steel(ctx, cx - 70, top - 16, 140, 16, 3); ctx.fillStyle = '#9fb0c8'; ctx.fillRect(cx - 6, 54, 12, top - 16 - 54);
             H.steel(ctx, cx - 70, bot, 140, 16, 3);
             var piston = ctx.createLinearGradient(cx - 22, 0, cx + 22, 0); piston.addColorStop(0, '#3a4659'); piston.addColorStop(0.5, '#9fb0c8'); piston.addColorStop(1, '#3a4659');
             ctx.fillStyle = piston; ctx.fillRect(cx - 22, bot + 16, 44, 408 - bot - 16);
+            H.steel(ctx, cx - 40, 346, 80, 62, 4);   /* camisa del pistón hidráulico */
             var mode = m.fail === 'barrel' ? 'barrel' : (m.fail === 'shear' || m.fail === 'cone' ? 'shear' : 'barrel');
             var sp = H.specimen(ctx, { cx: cx, top: top, w: w0, h: h, eps: clamp(S.e * (m.fail === 'barrel' ? 1 : 12) * 0.5, 0, 0.4), mode: mode, failed: m.fail === 'crush' ? S.fail * 0.8 : S.fail, theta: m.fail === 'cone' ? 1.15 : 0.95, seed: 31, tone: m.tone });
             if (m.fail === 'crush' && S.fail > 0.1) { ctx.strokeStyle = 'rgba(60,30,10,.7)'; ctx.lineWidth = 1.4; for (var k = 0; k < 7; k++) { var xx = cx - sp.wMean / 2 + (k + 0.5) * sp.wMean / 7; ctx.beginPath(); ctx.moveTo(xx, top + h * 0.4); ctx.lineTo(xx + (k % 2 ? 7 : -7) * S.fail, top + h * 0.6); ctx.stroke(); } }
             if (m.fail === 'cone' && S.fail > 0.05) { ctx.strokeStyle = 'rgba(30,30,30,.7)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(cx - sp.wMean / 2, top + 4); ctx.lineTo(cx - sp.wMean / 2 + 12, top + h * 0.38); ctx.moveTo(cx + sp.wMean / 2, bot - 4); ctx.lineTo(cx + sp.wMean / 2 - 12, bot - h * 0.38); ctx.stroke();
                 if (S.fail > 0.4) for (var q = 0; q < 8; q++) { var fx = cx + (q % 2 ? 1 : -1) * (sp.wMean / 2 + 8 + ((tick * 0.7 + q * 9) % 26)), fy = top + h * 0.5 + ((tick * 1.1 + q * 17) % 60); ctx.fillStyle = 'rgba(150,155,160,.8)'; ctx.fillRect(fx, fy, 3, 3); } }
             H.arrow(ctx, cx + w0 / 2 + 40, top - 40, cx + w0 / 2 + 40, top - 4, CA, 4, 11);
+            H.arrow(ctx, cx - w0 / 2 - 40, bot + 44, cx - w0 / 2 - 40, bot + 8, CA, 4, 11);
+            var verdict = S.fail > 0.02 ? ['FALLA — cono y corte · P ≥ Pu', '#f87171'] : (p >= 0.99 && !M.falla ? ['NO FALLA — P < Pu', '#4ade80'] : ['Cargando · ' + fmt(S.Pk, 0) + ' kN', '#cbd5e1']);
+            H.label(ctx, verdict[0], cx, 16, { align: 'center', size: 13, color: verdict[1], weight: '800' });
+            H.label(ctx, 'P = ' + fmt(M.Pap, 0) + ' kN  ·  Pu = ' + fmt(M.Pmax, 0) + ' kN', cx, bot + 58, { align: 'center', size: 10.5, color: C.mute });
             H.label(ctx, 'Ø ' + P.d + ' mm · H = ' + fmt(M.H, 0) + ' mm', cx, bot + 40, { align: 'center', size: 11, color: C.soft });
             H.dial(ctx, 98, 150, 52, S.Pk, Math.max(M.Pmax * 1.1, 1), CA, 'CARGA', fmt(S.Pk, 0) + ' kN');
             H.label(ctx, 'Manómetro / celda', 98, 220, { align: 'center', size: 10.5, color: C.mute });
