@@ -2335,7 +2335,7 @@
             '<figure>' + svgPiso(dibujarDetalles(Pl, 0, 'columna'), true, false) + '<figcaption>DETALLE COLUMNA C-1</figcaption></figure>' +
             '</div>' +
             '<div class="cxpl-cambio"><b>¿Quieres cambiar algo?</b><span>Escríbelo en el chat y se vuelve a dibujar.</span></div>' +
-            '<div class="cxpl-acts"><button type="button" class="cxpl-btn ok" data-cxpl="cine">🎬 Ver de nuevo en modo cine</button><button type="button" class="cxpl-btn ok" data-cxpl="3d">🏗️ Render 3D</button>' +
+            '<div class="cxpl-acts"><button type="button" class="cxpl-btn ok" data-cxpl="cine">🎬 Ver de nuevo en modo cine</button><button type="button" class="cxpl-btn ok" data-cxpl="3d">🏗️ Render 3D</button><button type="button" class="cxpl-btn ok" data-cxpl="walk">🚶 Recorrer por dentro</button>' +
             '<button type="button" class="cxpl-btn" data-cxpl="dxf">⬇ DXF</button><button type="button" class="cxpl-btn" data-cxpl="pdf">⬇ PDF</button><button type="button" class="cxpl-btn" data-cxpl="png">⬇ PNG</button></div>' +
             '<p class="cxpl-nota">También puedes escribir «dibújalo».</p>');
         if (c) c.addEventListener('click', function (e) { var b = e.target.closest('[data-cxpl]'); if (b) accion(b.getAttribute('data-cxpl'), b); });
@@ -2343,17 +2343,25 @@
         /* al aprobar, el diseño se dibuja de una vez en modo cine; al terminar aparece la vista previa */
         if (c) { c.classList.add('cxpl-oculto'); setTimeout(function () { cine(Pl, { transicion: true, volverA: c }); }, 250); }
     }
+    /* si el usuario pidió el render (o recorrerlo) junto con la vivienda, se abre solo al terminar el modo cine */
+    function abrir3dPendiente() {
+        try {
+            var a = global.__cx3dAuto; global.__cx3dAuto = null;
+            if (!a || (a.hasta && Date.now() > a.hasta) || !actual || !actual.Pl) return;
+            setTimeout(function () { accion(a.walk ? 'walk' : '3d'); }, 1100);
+        } catch (e) { }
+    }
     function nombreArchivo() { var P = actual.P; return 'Civix_planos_' + P.n + 'pisos_' + f2(P.W).replace('.', '_') + 'x' + f2(P.L).replace('.', '_'); }
     function accion(a, btn) {
         if (!actual) { if (btn) { var t0 = btn.textContent; btn.textContent = '⚠ Genera y aprueba el plano primero'; setTimeout(function () { btn.textContent = t0; }, 2200); } return; }
         try {
             if (a === 'cine') return cine(actual.Pl);
-            if (a === '3d') {
+            if (a === '3d' || a === 'walk') {
                 if (!global.Civix3D || typeof global.Civix3D.abrir !== 'function') {
                     if (btn) btn.textContent = '⚠ Falta js/civix-3d.js';
                     return;
                 }
-                var ok = global.Civix3D.abrir(actual.Pl);
+                var ok = global.Civix3D.abrir(actual.Pl, { recorrer: a === 'walk' });
                 if (!ok && btn) { var t1 = btn.textContent; btn.textContent = '⚠ No se pudo abrir el 3D'; setTimeout(function () { btn.textContent = t1; }, 2200); }
                 return;
             }
@@ -2653,6 +2661,7 @@
                 try { dest.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (eS) { }
             }
             setTimeout(function () { ov.remove(); }, 520);
+            abrir3dPendiente();
         }
         /* Escape: primero vuelve a todas las vistas; si ya están todas, cierra */
         function tecla(e) { if (e.key !== 'Escape') return; if (ov._enfocado && ov._enfocado()) ov._desenfocar(); else cerrar(); }
@@ -3161,6 +3170,28 @@
     function modoPlanos(texto, q) {
         try {
             var hayIA = !!backendIA() && typeof fetch === 'function';
+            /* render 3D / recorrido: «hazme el render», «quiero entrar a la casa», «recórrela», «explorar por dentro»… */
+            var PIDE_3D = /(render|3d|maqueta|recorrid|recorr[eo]|recorrer|explor|entrar|ingresar|caminar|camina|por dentro|vista interior|interior de la)/;
+            var PIDE_WALK = /(recorrid|recorr[eo]|recorrer|explor|entrar|ingresar|caminar|camina|por dentro|vista interior|interior de la)/;
+            if (PIDE_3D.test(q) && !/(vigas?|columnas?|zapatas?|losas?|cimentaci)/.test(q)) {
+                if (actual && actual.estado === 'aprobado' && actual.Pl) {
+                    var w3 = PIDE_WALK.test(q);
+                    tarjeta('<div class="civix-md">🏗️ ' + (w3 ? 'Abriendo el recorrido por dentro de tu vivienda… camina con W A S D o las flechas y arrastra para mirar.' : 'Abriendo el render 3D de tu vivienda… puedes orbitarlo y pulsar «Recorrer por dentro» para entrar.') + '</div>');
+                    setTimeout(function () { accion(w3 ? 'walk' : '3d'); }, 250);
+                    return true;
+                }
+                if (actual && actual.estado === 'propuesta') {
+                    global.__cx3dAuto = { walk: PIDE_WALK.test(q), hasta: Date.now() + 30 * 60000 };
+                    tarjeta('<div class="civix-md">Anotado: en cuanto apruebes la distribución (escribe <b>«sí»</b>) dibujo las plantas y abro el render 3D' + (PIDE_WALK.test(q) ? ' para que entres a recorrerlo' : '') + '.</div>');
+                    return true;
+                }
+                if (!actual && !(RES_LOCAL.test(q) || medidasLote(cifras(q)) || /(piso|nivel|dormitorio|habitacion|lote)/.test(q))) {
+                    tarjeta('<div class="civix-md">Primero necesito un diseño: dime qué vivienda quieres (por ejemplo «una casa de 2 pisos en un lote de 8 × 15 m con 3 habitaciones») y al aprobar la distribución te genero el <b>render 3D</b> y el <b>recorrido por dentro</b>.</div>');
+                    return true;
+                }
+                /* pidió el diseño y el render en el mismo mensaje: se genera y se abre solo al terminar */
+                global.__cx3dAuto = { walk: PIDE_WALK.test(q), hasta: Date.now() + 30 * 60000 };
+            }
             if (actual && actual.estado === 'aprobado' && /^(dibujalo|dibujala|dibuja(?:lo)?|modo cine|efecto (?:de )?cine|dibuja el plano|hazlo|dale)\b/.test(q)) {
                 tarjeta('<div class="civix-md">🎬 Dibujando las ' + actual.Pl.n + ' plantas en modo cine…</div>');
                 return cine(actual.Pl);
@@ -3313,6 +3344,7 @@
                 setTimeout(function () { destino.classList.remove('cxpl-llegada'); }, 1600);
             }
             setTimeout(function () { ov.remove(); }, 520);
+            abrir3dPendiente();
         }
         function tecla(e) { if (e.key === 'Escape') cerrar(); }
         doc.addEventListener('keydown', tecla);

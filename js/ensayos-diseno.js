@@ -173,14 +173,14 @@
     var RMM = 'Resistencia de Materiales';
     var RM = {
         traccion: {
-            n: '01', mat: RMM, chips: ['ASTM E8', 'NTC 2'], desc: 'Comportamiento de una probeta metálica sometida a carga axial de tracción hasta la rotura: esfuerzo, deformación y módulo elástico.',
-            steps: [['Medir probeta', 'Diámetro d₀ y L₀', ['rm-tr-d', 'rm-tr-l0']], ['Montar en la UTM', 'Mordazas alineadas'], ['Aplicar carga', 'P, δ, Py y Pu', ['rm-tr-p', 'rm-tr-dL']], ['Resultados', 'σ, ε, E, σy y σu']],
-            hint: 'Carga en kN · mm', main: { id: 'rm-tr-su', sym: 'σu', unit: 'MPa', min: 0, max: 800, dec: 1, lab: 'Resistencia última' },
-            sec: { 'rm-tr-a': 'π · d₀² / 4', 'rm-tr-s': 'P / A₀', 'rm-tr-e': 'δ / L₀', 'rm-tr-E': 'σ / ε', 'rm-tr-sy': 'Py / A₀', 'rm-tr-su': 'Pu / A₀' },
-            eq: 'σ = P / A₀ · ε = δ / L₀ · E = σ / ε',
-            sub: function () { return calc('rm-tr-s') ? 'σ = ' + f(inp('rm-tr-p') * 1000, 0) + ' N / ' + txt('rm-tr-a') + ' mm² = ' + txt('rm-tr-s') + ' MPa' : ''; },
-            scale: { min: 0, max: 800, segs: [[0, 250, 'Baja'], [250, 450, 'Acero estructural'], [450, 650, 'Alta'], [650, 800, 'Muy alta']] },
-            notes: { 'Baja': 'Resistencia baja: aleaciones blandas (aluminio, cobre) o acero dulce recocido.', 'Acero estructural': 'Rango típico del acero estructural (A36 / A572).', 'Alta': 'Acero de refuerzo o de alta resistencia (por ejemplo, barras de 420 MPa de fluencia).', 'Muy alta': 'Aceros aleados o tratados térmicamente.' }
+            n: '01', mat: RMM, chips: ['ASTM E8', 'NTC 2'], desc: 'Probeta metálica estirada por la máquina universal: según la carga aplicada P, la probeta se mantiene elástica, entra en fluencia o se rompe (P ≥ Pu = σu · A₀).',
+            steps: [['Elegir material', 'Acero, aluminio o fundición', ['rm-tr-mat']], ['Medir probeta', 'Diámetro d₀ y L₀', ['rm-tr-d', 'rm-tr-l0']], ['Aplicar carga', 'Carga P en la UTM', ['rm-tr-p']], ['Resultado', '¿Falla, fluye o resiste?']],
+            hint: 'Carga en kN · mm · MPa', main: { id: 'rm-tr-ratio', sym: 'P / Pu', unit: '%', min: 0, max: 130, dec: 0, lab: 'Carga aplicada / carga última' },
+            sec: { 'rm-tr-a': 'π · d₀² / 4', 'rm-tr-s': 'P / A₀', 'rm-tr-e': 'δ / L₀', 'rm-tr-E': 'σ / ε', 'rm-tr-sy': 'Del material', 'rm-tr-su': 'Del material', 'rm-tr-py': 'σy · A₀', 'rm-tr-pu': 'σu · A₀', 'rm-tr-est': 'P vs Py y Pu' },
+            eq: 'σ = P / A₀ · Py = σy · A₀ · Pu = σu · A₀ · se rompe si P ≥ Pu',
+            sub: function () { return calc('rm-tr-ratio') ? 'P / Pu = ' + f(inp('rm-tr-p'), 1) + ' kN / ' + txt('rm-tr-pu') + ' kN = ' + txt('rm-tr-ratio') + ' % → ' + txt('rm-tr-est') : ''; },
+            scale: { min: 0, max: 130, segs: [[0, 100, 'Sin rotura'], [100, 130, 'Rotura']] },
+            notes: { 'Sin rotura': 'La probeta no se rompe: si P < Py trabaja en zona elástica y si Py ≤ P < Pu entra en fluencia y se deforma de forma permanente.', 'Rotura': 'La carga alcanza la capacidad última: aparece la estricción y la probeta se fractura.' }
         },
         compresion: {
             n: '02', mat: RMM, chips: ['ASTM C39', 'NTC 673', 'Concreto'], desc: 'Cilindro de concreto comprimido entre los platos de la prensa: según la carga aplicada P, el cilindro resiste o llega a la falla (P ≥ Pu = f′c · A).',
@@ -193,30 +193,32 @@
             notes: { 'Sin falla': 'El esfuerzo aplicado no alcanza f′c: el cilindro se acorta elásticamente y soporta la carga.', 'Falla': 'La carga alcanza la capacidad del cilindro: se forman fisuras en cono y corte y el concreto falla.' }
         },
         flexion: {
-            n: '03', mat: RMM, chips: ['ASTM C78', 'NTC 2871'], desc: 'Módulo de rotura de una viga simplemente apoyada con carga al centro de la luz.',
-            steps: [['Medir viga', 'Luz L, ancho b y altura h', ['rm-fl-L', 'rm-fl-b', 'rm-fl-h']], ['Apoyar', 'Simplemente apoyada'], ['Cargar al centro', 'Carga de falla P', ['rm-fl-p']], ['Resultados', 'M, I y Mr']],
-            hint: 'Carga en kN · mm', main: { id: 'rm-fl-mr', sym: 'Mr', unit: 'MPa', min: 0, max: 10, dec: 2, lab: 'Módulo de rotura' },
-            sec: { 'rm-fl-m': 'P · L / 4', 'rm-fl-i': 'b · h³ / 12' },
-            eq: 'M = P · L / 4 · Mr = M · c / I',
-            sub: function () { return calc('rm-fl-mr') ? 'Mr = ' + txt('rm-fl-m') + ' · ' + f(inp('rm-fl-h') / 2, 1) + ' / ' + txt('rm-fl-i') + ' = ' + txt('rm-fl-mr') + ' MPa' : ''; },
-            scale: { min: 0, max: 10, segs: [[0, 3, 'Bajo'], [3, 5, 'Normal'], [5, 10, 'Alto']] },
-            notes: { 'Bajo': 'Módulo de rotura bajo para concreto (menor a 3 MPa).', 'Normal': 'Rango usual del concreto para pavimentos (3–5 MPa).', 'Alto': 'Módulo de rotura alto: concretos de alta resistencia o con fibras.' }
+            n: '03', mat: RMM, chips: ['ASTM C78', 'NTC 2871'], desc: 'Viga simplemente apoyada con carga al centro de la luz: según la carga P, la viga resiste o falla (rotura o fluencia) al alcanzar su resistencia.',
+            steps: [['Elegir material', 'Concreto, madera o acero', ['rm-fl-mat']], ['Medir viga', 'Luz L, ancho b y altura h', ['rm-fl-L', 'rm-fl-b', 'rm-fl-h']], ['Cargar al centro', 'Carga aplicada P', ['rm-fl-p']], ['Resultado', '¿Falla o no falla?']],
+            hint: 'Carga en kN · mm · MPa', main: { id: 'rm-fl-ratio', sym: 'P / Pcap', unit: '%', min: 0, max: 130, dec: 0, lab: 'Carga aplicada / capacidad' },
+            sec: { 'rm-fl-m': 'P · L / 4', 'rm-fl-i': 'b · h³ / 12', 'rm-fl-mr': 'M · (h/2) / I', 'rm-fl-pc': '2 · σres · b · h² / (3L)', 'rm-fl-d': 'P · L³ / (48 · E · I)', 'rm-fl-est': 'σ vs resistencia' },
+            eq: 'M = P · L / 4 · σ = M · c / I · falla si σ ≥ resistencia del material',
+            sub: function () { return calc('rm-fl-ratio') ? 'σ = ' + txt('rm-fl-m') + ' · ' + f(inp('rm-fl-h') / 2, 1) + ' / ' + txt('rm-fl-i') + ' = ' + txt('rm-fl-mr') + ' MPa → ' + txt('rm-fl-est') : ''; },
+            scale: { min: 0, max: 130, segs: [[0, 100, 'Sin falla'], [100, 130, 'Falla']] },
+            notes: { 'Sin falla': 'El esfuerzo máximo en la fibra extrema no alcanza la resistencia del material: la viga solo se flecta.', 'Falla': 'El esfuerzo alcanza la resistencia: el concreto o la madera se rompen y el acero forma una rótula plástica.' }
         },
         torsion: {
-            n: '04', mat: RMM, chips: ['ASTM E143', 'Sección cuadrada'], desc: 'Respuesta de una barra de sección cuadrada sometida a un par torsor: esfuerzo cortante máximo, ángulo de giro y módulo de rigidez (teoría de Saint-Venant).',
-            steps: [['Medir barra', 'Lado a y longitud L', ['rm-to-d', 'rm-to-L']], ['Fijar extremos', 'Banco de torsión'], ['Aplicar torque', 'T y ángulo θ', ['rm-to-T', 'rm-to-th']], ['Resultados', 'τmáx, γ y G']],
-            hint: 'Torque en N·m', main: { id: 'rm-to-tau', sym: 'τmáx', unit: 'MPa', min: 0, max: 300, dec: 1, lab: 'Cortante en el centro de la cara' },
-            sec: { 'rm-to-j': 'β · a⁴ (β = 0,1406)', 'rm-to-g': 'τmáx / G', 'rm-to-G': 'T · L / (θ · K)' },
-            eq: 'τmáx = T / (α · a³) · θ = T · L / (G · β · a⁴) · α = 0,208 · β = 0,1406',
-            sub: function () { return calc('rm-to-tau') ? 'τmáx = ' + f(inp('rm-to-T') * 1000, 0) + ' N·mm / (0,208 · ' + f(inp('rm-to-d'), 1) + '³ mm³) = ' + txt('rm-to-tau') + ' MPa' : ''; }
+            n: '04', mat: RMM, chips: ['ASTM E143', 'Sección cuadrada'], desc: 'Barra de sección cuadrada sometida a un par torsor: según el torque T, la barra se mantiene elástica, fluye o se fractura (T ≥ Tu).',
+            steps: [['Elegir material', 'Acero, aluminio o latón', ['rm-to-mat']], ['Medir barra', 'Lado a y longitud L', ['rm-to-d', 'rm-to-L']], ['Aplicar torque', 'Torque T', ['rm-to-T']], ['Resultado', '¿Falla o no falla?']],
+            hint: 'Torque en N·m', main: { id: 'rm-to-ratio', sym: 'T / Tu', unit: '%', min: 0, max: 130, dec: 0, lab: 'Torque aplicado / torque último' },
+            sec: { 'rm-to-j': 'β · a⁴ (β = 0,1406)', 'rm-to-tau': 'T / (α · a³)', 'rm-to-ty': 'τy · α · a³', 'rm-to-tu': 'τu · α · a³', 'rm-to-thc': 'T · L / (G · K)', 'rm-to-g': 'τmáx / G', 'rm-to-G': 'Del material', 'rm-to-est': 'T vs Ty y Tu' },
+            eq: 'τmáx = T / (α · a³) · θ = T · L / (G · β · a⁴) · se fractura si T ≥ Tu',
+            sub: function () { return calc('rm-to-tau') ? 'τmáx = ' + f(inp('rm-to-T') * 1000, 0) + ' N·mm / (0,208 · ' + f(inp('rm-to-d'), 1) + '³ mm³) = ' + txt('rm-to-tau') + ' MPa → ' + txt('rm-to-est') : ''; },
+            scale: { min: 0, max: 130, segs: [[0, 100, 'Sin fractura'], [100, 130, 'Fractura']] },
+            notes: { 'Sin fractura': 'La barra no se fractura: si T < Ty trabaja en zona elástica y si Ty ≤ T < Tu fluye por torsión.', 'Fractura': 'El torque alcanza la capacidad última: la barra se fractura por cortante.' }
         },
         dureza: {
-            n: '05', mat: RMM, chips: ['ASTM E18', 'Rockwell'], desc: 'Dureza Rockwell de un material a partir del promedio de varias lecturas del durómetro.',
-            steps: [['Preparar superficie', 'Limpia y plana'], ['Elegir escala', 'HRB / HRC', ['rm-du-esc']], ['Tomar lecturas', '3 indentaciones', ['rm-du-1', 'rm-du-2', 'rm-du-3']], ['Promedio', 'Dureza del material']],
+            n: '05', mat: RMM, chips: ['ASTM E18', 'Rockwell'], desc: 'Dureza Rockwell a partir del promedio de varias lecturas del durómetro. La prueba es válida solo si las lecturas están en el rango de la escala y la probeta tiene espesor suficiente.',
+            steps: [['Preparar superficie', 'Limpia y plana'], ['Elegir escala y espesor', 'HRA / HRB / HRC', ['rm-du-esc', 'rm-du-t']], ['Tomar lecturas', '3 a 5 indentaciones', ['rm-du-1', 'rm-du-2', 'rm-du-3']], ['Validez', 'Rango y espesor mínimo']],
             hint: 'Durómetro Rockwell', main: { id: 'rm-du-avg', sym: 'HR', unit: '', min: 0, max: 100, dec: 1, lab: 'Dureza promedio' },
-            sec: { 'rm-du-sc': 'Escala usada' },
-            eq: 'HR = (L₁ + L₂ + L₃) / 3',
-            sub: function () { return calc('rm-du-avg') ? 'HR = (' + [inp('rm-du-1'), inp('rm-du-2'), inp('rm-du-3')].filter(ok).join(' + ') + ') / 3 = ' + txt('rm-du-avg') + ' ' + txt('rm-du-sc') : ''; }
+            sec: { 'rm-du-sc': 'Escala usada', 'rm-du-est': 'Rango y espesor', 'rm-du-h': '0,002 · (100 − HR)', 'rm-du-tmin': '10 · h' },
+            eq: 'HR = promedio de lecturas · espesor ≥ 10 · profundidad de huella',
+            sub: function () { return calc('rm-du-avg') ? 'HR = (' + [inp('rm-du-1'), inp('rm-du-2'), inp('rm-du-3'), inp('rm-du-4'), inp('rm-du-5')].filter(ok).join(' + ') + ') / n = ' + txt('rm-du-avg') + ' ' + txt('rm-du-sc') + ' → ' + txt('rm-du-est') : ''; }
         }
     };
 
@@ -666,10 +668,10 @@
     function R(id) { return num(txt(id)); }
     function sel(id) { var e = $(id); return e ? e.value : undefined; }
     var MAP2D = {
-        traccion: function () { var E = R('rm-tr-E'); return { d: inp('rm-tr-d'), L0: inp('rm-tr-l0'), mat: ok(E) ? (E < 120 ? 'alum' : (R('rm-tr-su') > 600 ? 'alta' : 'a36')) : undefined }; },
+        traccion: function () { return { d: inp('rm-tr-d'), L0: inp('rm-tr-l0'), mat: sel('rm-tr-mat') }; },
         compresion: function () { return { d: inp('rm-co-d'), fc: inp('rm-co-f'), carga: inp('rm-co-p') }; },
-        flexion: function () { var mr = R('rm-fl-mr'); return { L: inp('rm-fl-L'), b: inp('rm-fl-b'), h: inp('rm-fl-h'), mat: ok(mr) ? (mr <= 12 ? 'conc' : mr <= 120 ? 'madera' : 'acero') : undefined }; },
-        torsion: function () { var G = R('rm-to-G'), m; if (ok(G)) { var o = { acero: 80, laton: 39, alum: 26 }; m = Object.keys(o).sort(function (a, b) { return Math.abs(o[a] - G) - Math.abs(o[b] - G); })[0]; } return { d: inp('rm-to-d'), L: inp('rm-to-L'), mat: m, sec: 'cuadrada' }; },
+        flexion: function () { return { L: inp('rm-fl-L'), b: inp('rm-fl-b'), h: inp('rm-fl-h'), mat: sel('rm-fl-mat') }; },
+        torsion: function () { return { d: inp('rm-to-d'), L: inp('rm-to-L'), mat: sel('rm-to-mat'), sec: 'cuadrada' }; },
         dureza: function () { return { esc: sel('rm-du-esc'), hr: R('rm-du-avg') }; },
         humedad: function () { var r = inp('h-recipiente'), h = inp('h-humeda'), s = inp('h-seca'); return { tara: r, recipiente: r, humeda: h, seca: s, Wh: h - r, w: (h - s) / (s - r) * 100 }; },
         granulometria: function () { return { M: inp('g-total'), total: inp('g-total') }; },
@@ -709,19 +711,12 @@
     var ADAPT = {
         traccion: {
             post: function (P, M, def) {
-                var su = R('rm-tr-su'), sy = R('rm-tr-sy'), E = R('rm-tr-E'), A0 = R('rm-tr-a'), Pa = inp('rm-tr-p'), Py = inp('rm-tr-py'), Pu = inp('rm-tr-pu');
-                if (!ok(su) || !ok(A0)) return null;
-                var m = clone(M.m); m.brittle = false;
-                if (ok(E) && E > 1) m.E = E * 1000;
-                if (ok(sy) && sy > 0) m.sy = sy; if (m.sy >= su) m.sy = su * 0.9;
-                m.su = su; m.sf = su * 0.75;
-                var ey = m.sy / m.E; m.eh = Math.max(m.eh || 0.02, ey * 3); m.eu = Math.max(m.eu || 0.2, m.eh * 2.5); m.ef = Math.max(m.ef || 0.27, m.eu * 1.3);
-                M.m = m; M.A0 = A0; M.ef = m.ef; M.Pmax = su * A0 / 1000; M.ey = ey;
-                if (!ok(Pa)) Pa = Pu;
-                if (ok(Pu) && Pa >= Pu) return { pEnd: 1, v: ['La probeta se rompe: P = ' + f1(Pa) + ' kN ≥ Pu = ' + f1(Pu) + ' kN (σu = ' + f1(su) + ' MPa)', 'fail'] };
+                var Pa = inp('rm-tr-p'), m = M.m; if (!ok(Pa) || !ok(M.Pmax)) return null;
+                var Pu = M.Pmax, Py = m.brittle ? null : m.sy * M.A0 / 1000;
+                if (Pa >= Pu) return { pEnd: 1, v: ['La probeta SE ROMPE: P = ' + f1(Pa) + ' kN ≥ Pu = ' + f1(Pu) + ' kN (' + m.n + ')', 'fail'] };
                 var pe = pHasta(def, P, M, 'Pk', Pa, 0.9);
-                if (ok(Py) && Pa < Py) return { pEnd: pe, v: ['No falla · zona elástica: P = ' + f1(Pa) + ' kN < Py = ' + f1(Py) + ' kN', 'ok'] };
-                return { pEnd: pe, v: ['No se rompe · fluencia plástica: Py ≤ P = ' + f1(Pa) + ' kN < Pu = ' + f1(Pu) + ' kN', 'info'] };
+                if (Py != null && Pa >= Py) return { pEnd: pe, v: ['FLUENCIA, no se rompe: Py = ' + f1(Py) + ' kN ≤ P = ' + f1(Pa) + ' kN < Pu = ' + f1(Pu) + ' kN', 'info'] };
+                return { pEnd: pe, v: ['NO FALLA · zona elástica: P = ' + f1(Pa) + ' kN' + (Py != null ? ' < Py = ' + f1(Py) + ' kN' : ' < Pu = ' + f1(Pu) + ' kN'), 'ok'] };
             }
         },
         compresion: {
@@ -733,30 +728,25 @@
             }
         },
         flexion: {
-            post: function (P, M) {
-                var Mr = R('rm-fl-mr'), Pf = inp('rm-fl-p'), L = inp('rm-fl-L'), b = inp('rm-fl-b'), h = inp('rm-fl-h');
-                if (!ok(Mr) || !ok(Pf)) return null;
-                var m = clone(M.m); m.sr = Mr; M.m = m;
-                if (ok(b) && ok(h)) M.I = b * Math.pow(h, 3) / 12;
-                M.Pmax = Pf * 1000; M.dmax = M.Pmax * Math.pow(ok(L) ? L : P.L, 3) / (48 * m.E * M.I);
-                return { pEnd: 1, v: [m.brittle ? 'La viga se rompe a P = ' + f1(Pf) + ' kN → Mr = ' + f1(Mr, 2) + ' MPa' : 'La viga fluye (rótula plástica) a P = ' + f1(Pf) + ' kN → Mr = ' + f1(Mr, 2) + ' MPa', 'fail'] };
+            post: function (P, M, def) {
+                var Pf = inp('rm-fl-p'), m = M.m; if (!ok(Pf) || !ok(M.Pmax)) return null;
+                var Pcap = M.Pmax / 1000;
+                if (Pf >= Pcap) return { pEnd: 1, v: [m.brittle ? 'La viga SE ROMPE: P = ' + f1(Pf, 2) + ' kN ≥ Pcap = ' + f1(Pcap, 2) + ' kN' : 'La viga FLUYE (rótula plástica): P = ' + f1(Pf, 2) + ' kN ≥ Pcap = ' + f1(Pcap, 2) + ' kN', 'fail'] };
+                var pe = pHasta(def, P, M, 'Pk', Pf, 0.9);
+                return { pEnd: pe, v: ['NO FALLA: P = ' + f1(Pf, 2) + ' kN < Pcap = ' + f1(Pcap, 2) + ' kN (' + f1(Pf / Pcap * 100, 0) + ' % de la capacidad)', 'ok'] };
             }
         },
         torsion: {
             post: function (P, M, def) {
-                var tau = R('rm-to-tau'), G = R('rm-to-G'), T = inp('rm-to-T'), d = inp('rm-to-d');
-                if (!ok(tau) || !ok(T)) return null;
-                var m = clone(M.m); if (ok(G) && G > 1) m.G = G * 1000; M.m = m;
-                if (ok(d) && d > 0) { M.sq = true; M.J = 0.1406 * Math.pow(d, 4); M.c = d / 2; M.Jc = 0.208 * Math.pow(d, 3); M.kphi = 0.208 / (0.1406 * d); }
-                var Jc = M.Jc || M.J / M.c; M.Ty = m.ty * Jc / 1000; M.Tu = m.tu * Jc / 1000;
-                if (tau >= m.tu) return { pEnd: 1, v: ['La barra se fractura: τ = ' + f1(tau) + ' MPa ≥ τu = ' + f1(m.tu, 0) + ' MPa (' + m.n + ')', 'fail'] };
+                var T = inp('rm-to-T'), m = M.m; if (!ok(T) || !ok(M.Tu)) return null;
+                if (T >= M.Tu) return { pEnd: 1, v: ['La barra SE FRACTURA: T = ' + f1(T) + ' N·m ≥ Tu = ' + f1(M.Tu) + ' N·m (' + m.n + ')', 'fail'] };
                 var pe = pHasta(def, P, M, 'T', T, 0.95);
-                if (tau < m.ty) return { pEnd: pe, v: ['No falla · zona elástica: τ = ' + f1(tau) + ' MPa < τy = ' + f1(m.ty, 0) + ' MPa (' + m.n + ')', 'ok'] };
-                return { pEnd: pe, v: ['No se rompe · fluencia: τy ≤ τ = ' + f1(tau) + ' MPa < τu = ' + f1(m.tu, 0) + ' MPa', 'info'] };
+                if (T >= M.Ty) return { pEnd: pe, v: ['FLUENCIA, no se fractura: Ty = ' + f1(M.Ty) + ' N·m ≤ T = ' + f1(T) + ' N·m < Tu = ' + f1(M.Tu) + ' N·m', 'info'] };
+                return { pEnd: pe, v: ['NO FALLA · zona elástica: T = ' + f1(T) + ' N·m < Ty = ' + f1(M.Ty) + ' N·m', 'ok'] };
             }
         },
         dureza: {
-            post: function (P) { var hr = R('rm-du-avg'); if (!ok(hr)) return null; return { pEnd: 1, v: ['Lectura promedio ' + f1(hr) + ' ' + (txt('rm-du-sc') || 'HR'), 'info'] }; }
+            post: function (P) { var hr = R('rm-du-avg'); if (!ok(hr)) return null; var est = txt('rm-du-est') || ''; return { pEnd: 1, v: ['Lectura promedio ' + f1(hr) + ' ' + (txt('rm-du-sc') || 'HR') + (est ? ' · prueba ' + est.toLowerCase() : ''), /^v.lida/i.test(est) ? 'ok' : 'fail'] }; }
         },
         humedad: {
             pre: function (P) { var r = inp('h-recipiente'), h = inp('h-humeda'), s = inp('h-seca'); if (ok(r) && ok(h) && ok(s) && h > s && s > r) { P.tara = r; P.Wh = h - r; P.w = (h - s) / (s - r) * 100; } },

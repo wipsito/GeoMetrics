@@ -2333,6 +2333,9 @@ function restaurarTabActiva(rootId) {
 }
 
 function abrirSeccion(seccion) {
+    /* un estudiante solo entra a las materias que marcó al registrarse */
+    var MATERIA_DE_SECCION = { 'mecanica-suelos': 'Mecánica de Suelos I', 'mecanica-suelos-2': 'Mecánica de Suelos II', 'resistencia-materiales': 'Resistencia de Materiales', 'diseno-mezclas': 'Diseño de Mezclas', 'estructuras-1': 'Estructuras I' };
+    if (MATERIA_DE_SECCION[seccion] && typeof aulaUsuarioTieneMateria === 'function' && !aulaUsuarioTieneMateria(null, MATERIA_DE_SECCION[seccion])) return;
     switch(seccion) {
         case 'mecanica-suelos':
             mostrarPantalla('suelos');
@@ -3435,53 +3438,90 @@ function dibujarGraficaRMLive(tipo, p) {
     }
 }
 
+/* ===== Materiales de prueba de Resistencia de Materiales (valores didácticos, iguales a los del simulador 2D) ===== */
+var RM_TR_MAT = {
+    a36:  { n: 'Acero estructural A36', E: 200, sy: 250, su: 400, ef: 0.27 },
+    alum: { n: 'Aluminio 6061-T6', E: 69, sy: 275, su: 310, ef: 0.14 },
+    alta: { n: 'Acero de alta resistencia', E: 200, sy: 690, su: 860, ef: 0.13 },
+    fund: { n: 'Hierro fundido gris (frágil)', E: 100, sy: 0, su: 200, ef: 0.004, fragil: true }
+};
+var RM_FL_MAT = {
+    conc:   { n: 'Concreto simple', E: 25000, sr: 4, fragil: true },
+    madera: { n: 'Madera estructural', E: 11000, sr: 60, fragil: true },
+    acero:  { n: 'Viga de acero A36', E: 200000, sr: 250, fragil: false }
+};
+var RM_TO_MAT = {
+    acero: { n: 'Acero dulce', G: 80, ty: 145, tu: 260 },
+    alum:  { n: 'Aluminio 6061-T6', G: 26, ty: 160, tu: 205 },
+    laton: { n: 'Latón', G: 39, ty: 140, tu: 280 }
+};
+function rmOpts(tabla, sel) {
+    return Object.keys(tabla).map(function(k) { return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + tabla[k].n + '</option>'; }).join('');
+}
+function rmEstado(id, txt, tono) {
+    rmSet(id, txt);
+    var el = document.getElementById(id);
+    if (el) el.style.color = tono === 'fail' ? '#f87171' : (tono === 'warn' ? '#fbbf24' : '#4ade80');
+}
+
 /* ========== formularios ========== */
 function crearFormularioRMTraccion(modo) {
     return rmShell((modo === 'sim' ? 'Simulador' : 'Ensayo') + ' de Tracción', 'traccion', modo,
+        '<label>Material de la probeta<select id="rm-tr-mat">' + rmOpts(RM_TR_MAT, 'a36') + '</select></label>' +
         '<label>Diámetro d₀ (mm)<input type="number" id="rm-tr-d" value="12.5" step="0.1"></label>' +
-        '<label>Longitud L₀ (mm)<input type="number" id="rm-tr-l0" value="50" step="0.1"></label>' +
-        '<label>Carga P (kN)<input type="number" id="rm-tr-p" value="45" step="0.1"></label>' +
-        '<label>Alargamiento δ (mm)<input type="number" id="rm-tr-dL" value="0.12" step="0.01"></label>' +
-        '<label>Carga fluencia Py (kN)<input type="number" id="rm-tr-py" value="35" step="0.1"></label>' +
-        '<label>Carga última Pu (kN)<input type="number" id="rm-tr-pu" value="55" step="0.1"></label>' +
-        '<label>Longitud final Lf (mm) — tras la rotura<input type="number" id="rm-tr-lf" value="62" step="0.1"></label>' +
-        '<label>Diámetro final df (mm) — en la estricción<input type="number" id="rm-tr-df" value="8.9" step="0.1"></label>',
+        '<label>Longitud calibrada L₀ (mm)<input type="number" id="rm-tr-l0" value="50" step="0.1"></label>' +
+        '<label>Carga aplicada P (kN)<input type="number" id="rm-tr-p" value="45" step="0.1" min="0"></label>' +
+        '<label>Alargamiento medido δ (mm) (opcional)<input type="number" id="rm-tr-dL" step="0.01"></label>' +
+        '<label>Longitud final Lf (mm) — si se rompe (opcional)<input type="number" id="rm-tr-lf" step="0.1"></label>' +
+        '<label>Diámetro final df (mm) — si se rompe (opcional)<input type="number" id="rm-tr-df" step="0.1"></label>',
+        '<div><span>P / Pu</span><strong id="rm-tr-ratio">—</strong><small>%</small></div>' +
+        '<div><span>Estado de la probeta</span><strong id="rm-tr-est">—</strong></div>' +
         '<div><span>Área A₀</span><strong id="rm-tr-a">—</strong><small>mm²</small></div>' +
-        '<div><span>σ</span><strong id="rm-tr-s">—</strong><small>MPa</small></div>' +
+        '<div><span>σ = P/A₀</span><strong id="rm-tr-s">—</strong><small>MPa</small></div>' +
         '<div><span>ε</span><strong id="rm-tr-e">—</strong><small>—</small></div>' +
         '<div><span>E</span><strong id="rm-tr-E">—</strong><small>GPa</small></div>' +
         '<div><span>σy</span><strong id="rm-tr-sy">—</strong><small>MPa</small></div>' +
         '<div><span>σu</span><strong id="rm-tr-su">—</strong><small>MPa</small></div>' +
+        '<div><span>Carga de fluencia Py</span><strong id="rm-tr-py">—</strong><small>kN</small></div>' +
+        '<div><span>Carga última Pu</span><strong id="rm-tr-pu">—</strong><small>kN</small></div>' +
         '<div><span>Alargamiento</span><strong id="rm-tr-el">—</strong><small>%</small></div>' +
         '<div><span>Reducción de área</span><strong id="rm-tr-red">—</strong><small>%</small></div>',
-        '<p class="login-hint">σ = P/A · ε = δ/L₀ · E = σ/ε (Beer / Hibbeler)</p>'
+        '<p class="login-hint">σ = P/A₀ · Py = σy·A₀ · Pu = σu·A₀ · P &lt; Py: elástico (no falla) · Py ≤ P &lt; Pu: fluencia (se deforma sin romperse) · P ≥ Pu: se rompe</p>'
     );
 }
 
 function calcularRMTraccion() {
     var err = document.getElementById('rm-tr-error');
     if (err) err.textContent = '';
+    var mk = (document.getElementById('rm-tr-mat') || {}).value || 'a36', Mt = RM_TR_MAT[mk] || RM_TR_MAT.a36;
     var d = rmNum('rm-tr-d'), L0 = rmNum('rm-tr-l0'), P = rmNum('rm-tr-p'), dL = rmNum('rm-tr-dL');
-    var Py = rmNum('rm-tr-py'), Pu = rmNum('rm-tr-pu');
-    if (!d || !L0 || d <= 0 || L0 <= 0) { if (err) err.textContent = 'Diámetro y longitud inválidos'; return; }
+    if (!d || !L0 || d <= 0 || L0 <= 0 || P == null || P < 0) { if (err) err.textContent = 'Ingresa diámetro, longitud y carga P válidos'; return; }
     var A0 = Math.PI * Math.pow(d / 2, 2);
-    var sigma = (P != null) ? (P * 1000) / A0 : null;
-    var eps = (dL != null) ? dL / L0 : null;
-    var E = (sigma != null && eps && eps > 0) ? (sigma / eps) / 1000 : null;
-    var sy = (Py != null) ? (Py * 1000) / A0 : null;
-    var su = (Pu != null) ? (Pu * 1000) / A0 : null;
+    var sigma = (P * 1000) / A0;
+    var Py = Mt.sy * A0 / 1000, Pu = Mt.su * A0 / 1000;
+    var ratio = P / Pu * 100;
+    var rompe = P >= Pu, fluye = !Mt.fragil && !rompe && P >= Py;
+    var est = rompe ? (Mt.fragil ? 'FALLA · rotura frágil' : 'FALLA · fractura') : (fluye ? 'FLUENCIA · no se rompe' : 'NO FALLA · elástico');
+    var eps = (dL != null) ? dL / L0 : ((!rompe && !fluye) ? sigma / (Mt.E * 1000) : null);
+    var Emed = (dL != null && eps > 0 && sigma <= (Mt.sy || Mt.su)) ? (sigma / eps) / 1000 : Mt.E;
+    var Lf = rmNum('rm-tr-lf'), df = rmNum('rm-tr-df'), elong = null, redA = null;
+    if (rompe) {
+        elong = (Lf != null && Lf > 0) ? (Lf - L0) / L0 * 100 : Mt.ef * 100;
+        if (df != null && df >= 0) redA = (A0 - Math.PI * Math.pow(df / 2, 2)) / A0 * 100;
+    }
+    rmSet('rm-tr-ratio', ratio.toFixed(0));
+    rmEstado('rm-tr-est', est, rompe ? 'fail' : (fluye ? 'warn' : 'ok'));
     rmSet('rm-tr-a', A0.toFixed(2));
-    rmSet('rm-tr-s', sigma != null ? sigma.toFixed(1) : '—');
+    rmSet('rm-tr-s', sigma.toFixed(1));
     rmSet('rm-tr-e', eps != null ? eps.toFixed(5) : '—');
-    rmSet('rm-tr-E', E != null ? E.toFixed(1) : '—');
-    rmSet('rm-tr-sy', sy != null ? sy.toFixed(1) : '—');
-    rmSet('rm-tr-su', su != null ? su.toFixed(1) : '—');
-    var Lf = rmNum('rm-tr-lf'), df = rmNum('rm-tr-df');
-    var elong = (Lf != null && Lf > 0) ? (Lf - L0) / L0 * 100 : null;
-    var redA = (df != null && df >= 0) ? (A0 - Math.PI * Math.pow(df / 2, 2)) / A0 * 100 : null;
+    rmSet('rm-tr-E', Emed.toFixed(1));
+    rmSet('rm-tr-sy', Mt.fragil ? '—' : Mt.sy.toFixed(1));
+    rmSet('rm-tr-su', Mt.su.toFixed(1));
+    rmSet('rm-tr-py', Mt.fragil ? '—' : Py.toFixed(1));
+    rmSet('rm-tr-pu', Pu.toFixed(1));
     rmSet('rm-tr-el', elong != null ? elong.toFixed(1) : '—');
     rmSet('rm-tr-red', redA != null ? redA.toFixed(1) : '—');
-    window.__datosEnsayoRM.traccion = { d: d, L0: L0, A0: A0, P: P, dL: dL, sigma: sigma, eps: eps, E: E, sy: sy, su: su, Lf: Lf, df: df, alargamiento: elong, reduccionArea: redA };
+    window.__datosEnsayoRM.traccion = { mat: mk, d: d, L0: L0, A0: A0, P: P, dL: dL, sigma: sigma, eps: eps, E: Emed, sy: Mt.sy, su: Mt.su, Py: Py, Pu: Pu, falla: rompe, fluencia: fluye, estado: est, Lf: Lf, df: df, alargamiento: elong, reduccionArea: redA };
     if (!window.__simRM.running) dibujarMaquinaRM('traccion', 0);
 }
 
@@ -3607,99 +3647,142 @@ function calcularRMCompresion() {
 
 function crearFormularioRMFlexion(modo) {
     return rmShell((modo === 'sim' ? 'Simulador' : 'Ensayo') + ' de Flexión', 'flexion', modo,
+        '<label>Material de la viga<select id="rm-fl-mat">' + rmOpts(RM_FL_MAT, 'conc') + '</select></label>' +
         '<label>Luz L (mm)<input type="number" id="rm-fl-L" value="300" step="1"></label>' +
         '<label>Ancho b (mm)<input type="number" id="rm-fl-b" value="100" step="0.1"></label>' +
         '<label>Altura h (mm)<input type="number" id="rm-fl-h" value="100" step="0.1"></label>' +
-        '<label>Carga de falla P (kN)<input type="number" id="rm-fl-p" value="25" step="0.1"></label>' +
-        '<label>Flecha al centro δ (mm) — a una carga P₁<input type="number" id="rm-fl-dl" value="0.35" step="0.01"></label>' +
-        '<label>Carga P₁ de esa flecha (kN)<input type="number" id="rm-fl-p1" value="10" step="0.1"></label>',
+        '<label>Carga aplicada P al centro (kN)<input type="number" id="rm-fl-p" value="6" step="0.1" min="0"></label>' +
+        '<label>Flecha medida δ (mm) (opcional)<input type="number" id="rm-fl-dl" step="0.01"></label>' +
+        '<label>Carga P₁ de esa flecha (kN) (opcional)<input type="number" id="rm-fl-p1" step="0.1"></label>',
+        '<div><span>P / Pcap</span><strong id="rm-fl-ratio">—</strong><small>%</small></div>' +
+        '<div><span>Estado de la viga</span><strong id="rm-fl-est">—</strong></div>' +
         '<div><span>M máx</span><strong id="rm-fl-m">—</strong><small>N·mm</small></div>' +
         '<div><span>I</span><strong id="rm-fl-i">—</strong><small>mm⁴</small></div>' +
-        '<div><span>Mr</span><strong id="rm-fl-mr">—</strong><small>MPa</small></div>' +
+        '<div><span>σ máx = Mr</span><strong id="rm-fl-mr">—</strong><small>MPa</small></div>' +
+        '<div><span>Capacidad Pcap</span><strong id="rm-fl-pc">—</strong><small>kN</small></div>' +
+        '<div><span>Flecha δ al centro</span><strong id="rm-fl-d">—</strong><small>mm</small></div>' +
         '<div><span>Módulo E</span><strong id="rm-fl-E">—</strong><small>GPa</small></div>',
-        '<p class="login-hint">M = PL/4 · Mr = Mc/I</p>'
+        '<p class="login-hint">M = P·L/4 · σ = M·(h/2)/I · Pcap = 2·σ<sub>res</sub>·b·h²/(3L) · la viga falla (rotura o fluencia) si σ ≥ resistencia del material</p>'
     );
 }
+
 function calcularRMFlexion() {
     var err = document.getElementById('rm-fl-error');
     if (err) err.textContent = '';
+    var mk = (document.getElementById('rm-fl-mat') || {}).value || 'conc', Mt = RM_FL_MAT[mk] || RM_FL_MAT.conc;
     var L = rmNum('rm-fl-L'), b = rmNum('rm-fl-b'), h = rmNum('rm-fl-h'), P = rmNum('rm-fl-p');
-    if (!L || !b || !h || !P) { if (err) err.textContent = 'Complete todos los datos'; return; }
-    var M = (P * 1000) * L / 4;
-    var I = b * Math.pow(h, 3) / 12;
-    var Mr = (M * (h / 2)) / I;
+    if (!L || !b || !h || L <= 0 || b <= 0 || h <= 0 || P == null || P < 0) { if (err) err.textContent = 'Ingresa luz, ancho, altura y carga P válidos'; return; }
+    var M = (P * 1000) * L / 4;                         // N·mm
+    var I = b * Math.pow(h, 3) / 12;                    // mm⁴
+    var Mr = (M * (h / 2)) / I;                         // MPa
+    var Pcap = 2 * Mt.sr * b * h * h / (3 * L) / 1000;  // kN
+    var ratio = P / Pcap * 100, falla = P >= Pcap;
+    var est = falla ? (Mt.fragil ? 'FALLA · rotura frágil' : 'FALLA · fluencia (rótula plástica)') : 'NO FALLA · resiste';
+    var dl = rmNum('rm-fl-dl'), P1 = rmNum('rm-fl-p1');
+    var Emed = (dl != null && dl > 0 && P1 != null && P1 > 0) ? (P1 * 1000 * Math.pow(L, 3)) / (48 * I * dl) / 1000 : Mt.E / 1000;   // GPa
+    var delta = (P * 1000 * Math.pow(L, 3)) / (48 * Emed * 1000 * I);     // mm (en el límite elástico)
+    rmSet('rm-fl-ratio', ratio.toFixed(0));
+    rmEstado('rm-fl-est', est, falla ? 'fail' : 'ok');
     rmSet('rm-fl-m', M.toFixed(0));
     rmSet('rm-fl-i', I.toFixed(0));
     rmSet('rm-fl-mr', Mr.toFixed(2));
-    // δ = P₁·L³ / (48·E·I)  →  E = P₁·L³ / (48·I·δ)
-    var dl = rmNum('rm-fl-dl'), P1 = rmNum('rm-fl-p1'), Ef = null;
-    if (dl != null && dl > 0 && P1 != null && P1 > 0) Ef = (P1 * 1000 * Math.pow(L, 3)) / (48 * I * dl) / 1000;
-    rmSet('rm-fl-E', Ef != null ? Ef.toFixed(1) : '—');
-    window.__datosEnsayoRM.flexion = { L: L, b: b, h: h, P: P, M: M, I: I, Mr: Mr, delta: dl, P1: P1, E: Ef };
+    rmSet('rm-fl-pc', Pcap.toFixed(2));
+    rmSet('rm-fl-d', delta.toFixed(3));
+    rmSet('rm-fl-E', Emed.toFixed(1));
+    window.__datosEnsayoRM.flexion = { mat: mk, L: L, b: b, h: h, P: P, M: M, I: I, Mr: Mr, Pcap: Pcap, falla: falla, estado: est, delta: delta, E: Emed };
     if (!window.__simRM.running) dibujarMaquinaRM('flexion', 0);
 }
 
 function crearFormularioRMTorsion(modo) {
     return rmShell((modo === 'sim' ? 'Simulador' : 'Ensayo') + ' de Torsión', 'torsion', modo,
+        '<label>Material de la barra<select id="rm-to-mat">' + rmOpts(RM_TO_MAT, 'acero') + '</select></label>' +
         '<label>Lado a (mm)<input type="number" id="rm-to-d" value="20" step="0.1"></label>' +
         '<label>Longitud L (mm)<input type="number" id="rm-to-L" value="250" step="1"></label>' +
-        '<label>Torque T (N·m)<input type="number" id="rm-to-T" value="80" step="0.1"></label>' +
-        '<label>Ángulo θ (°)<input type="number" id="rm-to-th" value="2.5" step="0.1"></label>',
+        '<label>Torque aplicado T (N·m)<input type="number" id="rm-to-T" value="80" step="0.1" min="0"></label>' +
+        '<label>Ángulo medido θ (°) (opcional)<input type="number" id="rm-to-th" step="0.1"></label>',
+        '<div><span>T / Tu</span><strong id="rm-to-ratio">—</strong><small>%</small></div>' +
+        '<div><span>Estado de la barra</span><strong id="rm-to-est">—</strong></div>' +
         '<div><span>K = β·a⁴</span><strong id="rm-to-j">—</strong><small>mm⁴</small></div>' +
         '<div><span>τ máx</span><strong id="rm-to-tau">—</strong><small>MPa</small></div>' +
+        '<div><span>T fluencia Ty</span><strong id="rm-to-ty">—</strong><small>N·m</small></div>' +
+        '<div><span>T última Tu</span><strong id="rm-to-tu">—</strong><small>N·m</small></div>' +
+        '<div><span>Ángulo de giro θ</span><strong id="rm-to-thc">—</strong><small>°</small></div>' +
         '<div><span>γ</span><strong id="rm-to-g">—</strong><small>—</small></div>' +
         '<div><span>G</span><strong id="rm-to-G">—</strong><small>GPa</small></div>',
-        '<p class="login-hint">Sección cuadrada a × a (Saint-Venant): τmáx = T/(α·a³) · θ = T·L/(G·β·a⁴) · α = 0,208 · β = 0,1406</p>'
+        '<p class="login-hint">Sección cuadrada a × a (Saint-Venant): τmáx = T/(α·a³) · θ = T·L/(G·β·a⁴) · α = 0,208 · β = 0,1406 · T &lt; Ty: elástico · Ty ≤ T &lt; Tu: fluencia · T ≥ Tu: fractura</p>'
     );
 }
 function calcularRMTorsion() {
     var err = document.getElementById('rm-to-error');
     if (err) err.textContent = '';
-    var d = rmNum('rm-to-d'), L = rmNum('rm-to-L'), T = rmNum('rm-to-T'), thDeg = rmNum('rm-to-th');
-    if (!d || !L || !T || thDeg == null) { if (err) err.textContent = 'Complete todos los datos'; return; }
+    var mk = (document.getElementById('rm-to-mat') || {}).value || 'acero', Mt = RM_TO_MAT[mk] || RM_TO_MAT.acero;
+    var d = rmNum('rm-to-d'), L = rmNum('rm-to-L'), T = rmNum('rm-to-T'), thMed = rmNum('rm-to-th');
+    if (!d || !L || d <= 0 || L <= 0 || T == null || T < 0) { if (err) err.textContent = 'Ingresa lado, longitud y torque válidos'; return; }
     // Barra de sección cuadrada a × a (Saint-Venant): τmáx = T/(α·a³), θ = T·L/(G·β·a⁴)
     var ALFA = 0.208, BETA = 0.1406;
     var J = BETA * Math.pow(d, 4);                       // constante torsional K (mm⁴)
-    var tau = (T * 1000) / (ALFA * Math.pow(d, 3));      // MPa, en el centro de cada cara
-    var th = thDeg * Math.PI / 180;
-    var G = (th > 0) ? ((T * 1000 * L) / (th * J)) / 1000 : null;   // GPa
-    var gamma = (G != null && G > 0) ? tau / (G * 1000) : 0;   // γmáx = τmáx / G
+    var Jc = ALFA * Math.pow(d, 3);                      // mm³
+    var tau = (T * 1000) / Jc;                           // MPa, en el centro de cada cara
+    var Ty = Mt.ty * Jc / 1000, Tu = Mt.tu * Jc / 1000;  // N·m
+    var ratio = T / Tu * 100;
+    var rompe = T >= Tu, fluye = !rompe && T >= Ty;
+    var est = rompe ? 'FALLA · fractura' : (fluye ? 'FLUENCIA · no se rompe' : 'NO FALLA · elástico');
+    var G = (thMed != null && thMed > 0) ? ((T * 1000 * L) / ((thMed * Math.PI / 180) * J)) / 1000 : Mt.G;   // GPa
+    var thRad = (T * 1000 * L) / (G * 1000 * J);
+    var gamma = tau / (G * 1000);
+    rmSet('rm-to-ratio', ratio.toFixed(0));
+    rmEstado('rm-to-est', est, rompe ? 'fail' : (fluye ? 'warn' : 'ok'));
     rmSet('rm-to-j', J.toFixed(0));
     rmSet('rm-to-tau', tau.toFixed(2));
+    rmSet('rm-to-ty', Ty.toFixed(1));
+    rmSet('rm-to-tu', Tu.toFixed(1));
+    rmSet('rm-to-thc', (thRad * 180 / Math.PI).toFixed(2));
     rmSet('rm-to-g', gamma.toFixed(6));
-    rmSet('rm-to-G', G != null ? G.toFixed(1) : '—');
-    window.__datosEnsayoRM.torsion = { seccion: 'cuadrada', a: d, d: d, L: L, T: T, thDeg: thDeg, J: J, tau: tau, gamma: gamma, G: G };
+    rmSet('rm-to-G', G.toFixed(1));
+    window.__datosEnsayoRM.torsion = { mat: mk, seccion: 'cuadrada', a: d, d: d, L: L, T: T, thDeg: thRad * 180 / Math.PI, J: J, tau: tau, gamma: gamma, G: G, Ty: Ty, Tu: Tu, falla: rompe, fluencia: fluye, estado: est };
     if (!window.__simRM.running) dibujarMaquinaRM('torsion', 0);
 }
 
 function crearFormularioRMDureza(modo) {
     return rmShell((modo === 'sim' ? 'Simulador' : 'Ensayo') + ' de Dureza Rockwell', 'dureza', modo,
         '<label>Escala<select id="rm-du-esc"><option value="C">HRC · diamante 150 kgf</option><option value="B">HRB · bola 1/16 in 100 kgf</option><option value="A">HRA · diamante 60 kgf</option></select></label>' +
+        '<label>Espesor de la probeta (mm)<input type="number" id="rm-du-t" value="10" step="0.1" min="0.1"></label>' +
         '<label>Lectura 1<input type="number" id="rm-du-1" value="32" step="0.5"></label>' +
         '<label>Lectura 2<input type="number" id="rm-du-2" value="33" step="0.5"></label>' +
         '<label>Lectura 3<input type="number" id="rm-du-3" value="31.5" step="0.5"></label>' +
         '<label>Lectura 4 (opcional)<input type="number" id="rm-du-4" value="32.5" step="0.5"></label>' +
         '<label>Lectura 5 (opcional)<input type="number" id="rm-du-5" value="32" step="0.5"></label>',
+        '<div><span>Prueba</span><strong id="rm-du-est">—</strong></div>' +
         '<div><span>Promedio</span><strong id="rm-du-avg">—</strong></div>' +
         '<div><span>Escala</span><strong id="rm-du-sc">—</strong></div>' +
         '<div><span>Desv. estándar</span><strong id="rm-du-sd">—</strong></div>' +
-        '<div><span>Penetrador · carga</span><strong id="rm-du-pen">—</strong></div>',
-        '<p class="login-hint">Durómetro Rockwell · promedio de lecturas</p>'
+        '<div><span>Penetrador · carga</span><strong id="rm-du-pen">—</strong></div>' +
+        '<div><span>Profundidad de huella</span><strong id="rm-du-h">—</strong><small>mm</small></div>' +
+        '<div><span>Espesor mínimo (10·h)</span><strong id="rm-du-tmin">—</strong><small>mm</small></div>',
+        '<p class="login-hint">Prueba válida si las lecturas están dentro del rango útil de la escala (HRC 20–70 · HRB 20–100 · HRA 20–88) y el espesor es ≥ 10 veces la profundidad de la huella (ASTM E18).</p>'
     );
 }
 function calcularRMDureza() {
-    var v1 = rmNum('rm-du-1'), v2 = rmNum('rm-du-2'), v3 = rmNum('rm-du-3'), v4 = rmNum('rm-du-4'), v5 = rmNum('rm-du-5');
+    var vals = [1, 2, 3, 4, 5].map(function(i) { return rmNum('rm-du-' + i); }).filter(function(v) { return v != null; });
     var esc = (document.getElementById('rm-du-esc') || {}).value || 'C';
-    var vals = [v1, v2, v3, v4, v5].filter(function(v) { return v != null; });
     if (!vals.length) return;
     var avg = vals.reduce(function(a, b) { return a + b; }, 0) / vals.length;
-    rmSet('rm-du-avg', avg.toFixed(1));
-    rmSet('rm-du-sc', 'HR' + esc);
     var sd = vals.length > 1 ? Math.sqrt(vals.reduce(function(a, b) { return a + (b - avg) * (b - avg); }, 0) / (vals.length - 1)) : 0;
     var PEN = { A: 'Diamante · 60 kgf', B: 'Bola 1/16 in · 100 kgf', C: 'Diamante · 150 kgf' };
+    var RANGO = { A: [20, 88], B: [20, 100], C: [20, 70] }, rg = RANGO[esc] || RANGO.C;
+    var fuera = vals.some(function(v) { return v < rg[0] || v > rg[1]; });
+    var prof = (esc === 'B' ? 0.002 * (130 - avg) : 0.002 * (100 - avg));   // mm
+    var tmin = 10 * Math.max(prof, 0), t = rmNum('rm-du-t');
+    var delgada = (t != null && t < tmin);
+    var est = fuera ? 'NO VÁLIDA · fuera del rango de la escala' : (delgada ? 'NO VÁLIDA · espesor insuficiente' : 'VÁLIDA');
+    rmEstado('rm-du-est', est, (fuera || delgada) ? 'fail' : 'ok');
+    rmSet('rm-du-avg', avg.toFixed(1));
+    rmSet('rm-du-sc', 'HR' + esc);
     rmSet('rm-du-sd', sd.toFixed(2));
     rmSet('rm-du-pen', PEN[esc] || '—');
-    window.__datosEnsayoRM.dureza = { escala: 'HR' + esc, lecturas: vals, promedio: avg, desviacion: sd };
+    rmSet('rm-du-h', prof.toFixed(3));
+    rmSet('rm-du-tmin', tmin.toFixed(2));
+    window.__datosEnsayoRM.dureza = { escala: 'HR' + esc, lecturas: vals, promedio: avg, desviacion: sd, espesor: t, valida: !(fuera || delgada), estado: est };
     if (!window.__simRM.running) dibujarMaquinaRM('dureza', 0);
 }
 

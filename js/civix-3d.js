@@ -68,6 +68,15 @@
                     '.cx3d-bar button.on{background:linear-gradient(135deg,#0e7490,#0284c7);border-color:#22d3ee;color:#fff}',
                     '.cx3d-bar select{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:6px 8px;font-size:12px}',
                     '.cx3d-nota{padding:8px 14px 12px;font-size:11.5px;color:#94a3b8;background:#0a0f18;border-top:1px solid #1e293b;flex:0 0 auto}',
+                    '.cx3d-grp.walk{display:none}',
+                    '.cx3d.cx3d-walk .cx3d-grp.walk{display:flex}',
+                    '.cx3d.cx3d-walk .orb,.cx3d.cx3d-walk [data-t=explotar],.cx3d.cx3d-walk [data-t=girar],.cx3d.cx3d-walk [data-t=recorrer]{display:none!important}',
+                    '.cx3d.cx3d-walk .cx3d-cv{cursor:crosshair}',
+                    '.cx3d-pad{position:absolute;left:14px;bottom:128px;display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(2,54px);gap:6px;z-index:3;user-select:none;touch-action:none}',
+                    '.cx3d-pad button{appearance:none;border:1px solid rgba(148,163,184,.45);background:rgba(15,23,42,.72);color:#e2e8f0;border-radius:14px;font-size:20px;backdrop-filter:blur(4px)}',
+                    '.cx3d-pad button:active{background:#0e7490;border-color:#22d3ee}',
+                    '.cx3d-pad .f{grid-column:2;grid-row:1}.cx3d-pad .b{grid-column:2;grid-row:2}.cx3d-pad .l{grid-column:1;grid-row:2}.cx3d-pad .r{grid-column:3;grid-row:2}',
+                    '.cx3d-hud{position:absolute;left:50%;top:70px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(8,13,22,.7);border:1px solid rgba(56,189,248,.35);font-size:12px;color:#cbd5e1;z-index:3;pointer-events:none;white-space:nowrap}',
                     'body.cx3d-open{overflow:hidden!important}',
                     '@media (max-width:720px){.cx3d-top{flex-direction:column;align-items:flex-start}.cx3d-bar{gap:8px}}'
                 ].join('\n');
@@ -229,7 +238,12 @@
             B(opq, a[0] - 0.85, a[1] - 0.85, 3.1, a[0] + 0.85, a[1] + 0.85, 3.8, MAT.copa, -1, 0);
             B(opq, a[0] - 0.5, a[1] - 0.5, 3.8, a[0] + 0.5, a[1] + 0.5, 4.3, MAT.copa, -1, 0);
         });
-        return { opq: opq, gls: gls, N: N, W: W, L: L, D: Dmax, H: H, titulo: (Pl.n || N) };
+        var rooms = [];
+        G.forEach(function (pi) { pi.rooms.forEach(function (r) {
+            if (pi.n > 1 && r.tipo === 'escalera') return;
+            rooms.push({ n: pi.n, nombre: r.nombre || r.tipo, tipo: r.tipo, x: r.x, y: r.y, w: r.w, h: r.h });
+        }); });
+        return { opq: opq, gls: gls, N: N, W: W, L: L, D: Dmax, H: H, titulo: (Pl.n || N), rooms: rooms };
     }
 
     /* ================================================================== 2. MATEMÁTICA 4×4 */
@@ -293,7 +307,7 @@
     /* ================================================================== 5. VISOR */
     var activo = null;
 
-    function abrir(Pl) {
+    function abrir(Pl, opts) {
         if (activo) cerrar();
         var data;
         try { data = build(Pl); } catch (e) { console.warn('Civix 3D', e); return alerta('No pude levantar el plano en 3D: ' + (e.message || e)); }
@@ -301,14 +315,17 @@
         var ov = doc.createElement('div'); ov.className = 'cx3d'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Render 3D del anteproyecto');
         var vbtn = Object.keys(VISTAS).map(function (k) { return '<button type="button" data-v="' + k + '"' + (k === 'perspectiva' ? ' class="on"' : '') + '>' + VISTAS[k].n + '</button>'; }).join('');
         var pisosOpt = '<option value="' + (data.N + 1) + '">Edificio completo</option>'; for (var i = data.N; i >= 1; i--) pisosOpt += '<option value="' + i + '">Corte hasta el piso ' + i + '</option>';
+        var irOpt = '<option value="calle">Calle · frente de la vivienda</option>';
+        (data.rooms || []).forEach(function (r, i) { irOpt += '<option value="' + i + '">Piso ' + r.n + ' · ' + String(r.nombre).replace(/[<>&"]/g, '') + '</option>'; });
         ov.innerHTML = '<div class="cx3d-top"><div><small>CIVIX · RENDER 3D</small><b>' + (Pl.esCasa ? 'Casa' : 'Edificio') + ' · ' + data.N + ' piso' + (data.N > 1 ? 's' : '') + ' · lote ' + Pl.W.toFixed(2) + ' × ' + Pl.L.toFixed(2) + ' m</b></div>' +
             '<div class="cx3d-acts"><button type="button" data-a="png" title="Descarga la imagen en alta resolución">⬇ PNG</button><button type="button" data-a="4k" title="Imagen de 3840 px de ancho">⬇ 4K</button><button type="button" data-a="x" aria-label="Cerrar">✕</button></div></div>' +
             '<canvas class="cx3d-cv" tabindex="0"></canvas>' +
-            '<div class="cx3d-bar"><div class="cx3d-grp"><span>Vista</span>' + vbtn + '</div>' +
+            '<div class="cx3d-bar"><div class="cx3d-grp orb"><span>Vista</span>' + vbtn + '</div>' +
             '<div class="cx3d-grp"><span>Hora</span><button type="button" data-h="dia" class="on">☀ Día</button><button type="button" data-h="tarde">🌇 Atardecer</button><button type="button" data-h="noche">🌙 Noche</button></div>' +
-            '<div class="cx3d-grp"><span>Pisos</span><select data-s="pisos">' + pisosOpt + '</select></div>' +
-            '<div class="cx3d-grp"><button type="button" data-t="explotar">Explotar</button><button type="button" data-t="entorno" class="on">Entorno</button><button type="button" data-t="girar">Girar</button></div></div>' +
-            '<div class="cx3d-nota">Anteproyecto 3D a partir de tus planos: arrastra para orbitar · rueda para zoom · Mayús+arrastre para desplazar · vistas y hora del día en la barra. Es orientativo; no sustituye el diseño profesional ni el cálculo estructural.</div>';
+            '<div class="cx3d-grp orb"><span>Pisos</span><select data-s="pisos">' + pisosOpt + '</select></div>' +
+            '<div class="cx3d-grp walk"><span>Ir a</span><select data-s="ir">' + irOpt + '</select><button type="button" data-t="orbitar">↩ Vista aérea</button></div>' +
+            '<div class="cx3d-grp"><button type="button" data-t="recorrer" class="on">🚶 Recorrer por dentro</button><button type="button" data-t="explotar">Explotar</button><button type="button" data-t="entorno" class="on">Entorno</button><button type="button" data-t="girar">Girar</button></div></div>' +
+            '<div class="cx3d-nota" data-nota>Anteproyecto 3D a partir de tus planos: arrastra para orbitar · rueda para zoom · Mayús+arrastre para desplazar · vistas y hora del día en la barra. Es orientativo; no sustituye el diseño profesional ni el cálculo estructural.</div>';
         doc.body.appendChild(ov);
         var cv = ov.querySelector('canvas');
         var gl = cv.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: false });
@@ -323,6 +340,7 @@
         encuadrar(S); S.az = VISTAS.perspectiva.az; S.el = VISTAS.perspectiva.el;
         conectar(S);
         S.raf = global.requestAnimationFrame(function f(t) { if (activo !== S) return; bucle(S, t); S.raf = global.requestAnimationFrame(f); });
+        if (opts && opts.recorrer) entrarRec(S);
         return true;
     }
     function alerta(m) { try { global.alert(m); } catch (e) { } return false; }
@@ -391,6 +409,11 @@
         S.d = S.dFit;
     }
     function camara(S, asp) {
+        if (S.rec) {
+            var R = S.rec, cp0 = Math.cos(R.pitch), e0 = [R.x, R.y, R.z + EYE];
+            var c0 = [e0[0] + Math.sin(R.yaw) * cp0, e0[1] + Math.cos(R.yaw) * cp0, e0[2] + Math.sin(R.pitch)];
+            return { vp: mul(persp(1.1, asp, 0.06, 500), lookAt(e0, c0, [0, 0, 1])), eye: e0 };
+        }
         var cp = Math.cos(S.el), e = [S.tgt[0] + S.d * Math.sin(S.az) * cp, S.tgt[1] - S.d * Math.cos(S.az) * cp, S.tgt[2] + S.d * Math.sin(S.el)];
         var P = persp(0.72, asp, Math.max(0.3, S.d * 0.02), 600), Vw = lookAt(e, S.tgt, [0, 0, 1]);
         return { vp: mul(P, Vw), eye: e };
@@ -435,7 +458,7 @@
         gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         /* cielo */
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.useProgram(S.pSky.p);
-        var hor = 0.5 + 0.5 * Math.tan(S.el) / Math.tan(0.36);
+        var hor = S.rec ? 0.5 + 0.5 * Math.tan(-S.rec.pitch) / Math.tan(0.55) : 0.5 + 0.5 * Math.tan(S.el) / Math.tan(0.36);
         gl.uniform2f(S.pSky.u.uRes, w, h); gl.uniform1f(S.pSky.u.uHor, Math.max(0, Math.min(1.2, hor))); gl.uniform3fv(S.pSky.u.uTop, H_.top); gl.uniform3fv(S.pSky.u.uHorC, H_.hor);
         gl.bindVertexArray(S.vaoVacio); gl.drawArrays(gl.TRIANGLES, 0, 3);
         /* sólidos */
@@ -462,12 +485,80 @@
             S.az = T.az0 + (T.az1 - T.az0) * e; S.el = T.el0 + (T.el1 - T.el0) * e; S.d = T.d0 + (T.d1 - T.d0) * e; S.sucio = true; if (k >= 1) S.tween = null;
         }
         if (S.girar) { S.az += 0.0035; S.sucio = true; }
+        var dt = S.tp ? Math.min(0.05, Math.max(0, (t - S.tp) / 1000)) : 0; S.tp = t;
+        if (S.rec && pasoRec(S, dt)) S.sucio = true;
         var wh = tamano(S); if (S.sucio) { dibujar(S, wh[0], wh[1]); S.sucio = false; }
     }
     function irA(S, k) {
         var v = VISTAS[k]; if (!v) return;
         var az1 = v.az, az0 = S.az; while (az1 - az0 > Math.PI) az1 -= 2 * Math.PI; while (az1 - az0 < -Math.PI) az1 += 2 * Math.PI;
         S.vista = k; S.tween = { t0: global.performance.now(), az0: az0, az1: az1, el0: S.el, el1: v.el, d0: S.d, d1: S.dFit * (k === 'planta' ? 1.25 : k === 'fachada' ? 0.95 : 1) };
+    }
+
+    /* ---- recorrido en primera persona: caminar dentro de la vivienda ---- */
+    var EYE = 1.62, RAD = 0.28, PASO = 0.5;
+    function sueloZ(S, x, y, ref) {
+        var best = -0.6, a = S.data.opq;
+        for (var i = 0; i < a.length; i++) { var b = a[i]; if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1 && b.z1 <= ref + PASO && b.z1 > best) best = b.z1; }
+        return best;
+    }
+    function bloqueado(S, x, y, z) {
+        var a = S.col;
+        for (var i = 0; i < a.length; i++) { var b = a[i]; if (x > b.x0 - RAD && x < b.x1 + RAD && y > b.y0 - RAD && y < b.y1 + RAD && b.z1 > z + PASO && b.z0 < z + 1.75) return true; }
+        return false;
+    }
+    function irAmbiente(S, v) {
+        var R = S.rec; if (!R) return;
+        if (v === 'calle') { R.x = S.data.W / 2; R.y = -4; R.z = 0; R.yaw = 0; R.pitch = 0; }
+        else {
+            var r = (S.data.rooms || [])[+v]; if (!r) return;
+            R.x = r.x + r.w / 2; R.y = r.y + r.h / 2; R.z = (r.n - 1) * H; R.yaw = 0; R.pitch = 0;
+            if (EXT.test(r.tipo)) R.z = 0;
+        }
+        S.sucio = true;
+    }
+    function entrarRec(S) {
+        var m = MAT.puerta;
+        S.col = S.data.opq.filter(function (b) { return b.c !== m && (b.z1 - b.z0) > 0.25; });   /* las hojas de puerta se atraviesan */
+        S.rec = { x: S.data.W / 2, y: -4, z: 0, yaw: 0, pitch: 0, keys: {} };
+        S.explotar = 0; S.entorno = 1; S.maxPiso = S.data.N + 1; S.girar = false; S.tween = null; S.shSucio = true; S.sucio = true;
+        S.ov.classList.add('cx3d-walk');
+        var sel = S.ov.querySelector('[data-s="pisos"]'); if (sel) sel.value = String(S.data.N + 1);
+        var nota = S.ov.querySelector('[data-nota]'); if (nota) { S.notaOrig = nota.textContent; nota.textContent = 'Recorrido: W A S D o flechas para caminar · arrastra para mirar · Mayús para correr · atraviesa las puertas, sube por la escalera · usa «Ir a» para saltar a un ambiente · Esc para salir. Es una maqueta orientativa.'; }
+        if (!S.ov.querySelector('.cx3d-pad')) {
+            var pad = doc.createElement('div'); pad.className = 'cx3d-pad';
+            pad.innerHTML = '<button type="button" class="f" data-k="w" aria-label="Avanzar">▲</button><button type="button" class="b" data-k="s" aria-label="Retroceder">▼</button><button type="button" class="l" data-k="arrowleft" aria-label="Girar a la izquierda">◀</button><button type="button" class="r" data-k="arrowright" aria-label="Girar a la derecha">▶</button>';
+            S.ov.appendChild(pad);
+            var soltar = function () { if (S.rec) S.rec.keys = {}; };
+            pad.addEventListener('pointerdown', function (e) { var b = e.target.closest('[data-k]'); if (!b || !S.rec) return; e.preventDefault(); S.rec.keys[b.getAttribute('data-k')] = true; });
+            pad.addEventListener('pointerup', soltar); pad.addEventListener('pointerleave', soltar); pad.addEventListener('pointercancel', soltar);
+            S.off.push(function () { pad.remove(); });
+        }
+        if (!S.ov.querySelector('.cx3d-hud')) { var hud = doc.createElement('div'); hud.className = 'cx3d-hud'; hud.textContent = '🚶 Estás en la calle frente a la vivienda · camina hacia la entrada'; S.ov.appendChild(hud); setTimeout(function () { try { hud.remove(); } catch (e) { } }, 6000); }
+        var ir = S.ov.querySelector('[data-s="ir"]'); if (ir) ir.value = 'calle';
+        try { S.cv.focus(); } catch (e) { }
+    }
+    function salirRec(S) {
+        S.rec = null; S.col = null; S.ov.classList.remove('cx3d-walk');
+        var nota = S.ov.querySelector('[data-nota]'); if (nota && S.notaOrig) nota.textContent = S.notaOrig;
+        var pad = S.ov.querySelector('.cx3d-pad'); if (pad) pad.remove();
+        encuadrar(S); irA(S, 'perspectiva'); S.shSucio = true; S.sucio = true;
+    }
+    function pasoRec(S, dt) {
+        var R = S.rec, k = R.keys, mov = false;
+        var giro = (k.arrowright ? 1 : 0) - (k.arrowleft ? 1 : 0);
+        if (giro) { R.yaw += giro * 1.9 * dt; mov = true; }
+        var f = (k.w || k.arrowup ? 1 : 0) - (k.s || k.arrowdown ? 1 : 0), st = (k.d ? 1 : 0) - (k.a ? 1 : 0);
+        if (f || st) {
+            var v = (k.shift ? 4.2 : 2.1) * dt, n = Math.hypot(f, st) || 1;
+            var dx = (Math.sin(R.yaw) * f + Math.cos(R.yaw) * st) / n * v, dy = (Math.cos(R.yaw) * f - Math.sin(R.yaw) * st) / n * v;
+            if (!bloqueado(S, R.x + dx, R.y, R.z)) R.x += dx;
+            if (!bloqueado(S, R.x, R.y + dy, R.z)) R.y += dy;
+            mov = true;
+        }
+        var tz = sueloZ(S, R.x, R.y, R.z);
+        if (Math.abs(tz - R.z) > 0.002) { R.z += (tz - R.z) * Math.min(1, dt * 12); mov = true; }
+        return mov;
     }
 
     /* ---- interacción ---- */
@@ -480,6 +571,7 @@
         on(cv, 'pointermove', function (e) {
             var p = ptr[e.pointerId]; if (!p) return;
             var ids = Object.keys(ptr), dx = e.clientX - p.x, dy = e.clientY - p.y;
+            if (S.rec) { S.rec.yaw += dx * 0.005; S.rec.pitch = Math.max(-1.25, Math.min(1.25, S.rec.pitch - dy * 0.005)); p.x = e.clientX; p.y = e.clientY; S.sucio = true; return; }
             if (ids.length >= 2) {   /* dos dedos: pellizco = zoom */
                 var o = ptr[ids[0] === String(e.pointerId) ? ids[1] : ids[0]], d0 = Math.hypot(p.x - o.x, p.y - o.y), d1 = Math.hypot(e.clientX - o.x, e.clientY - o.y);
                 if (d0 > 1) S.d = Math.max(3, Math.min(300, S.d * d0 / d1));
@@ -489,10 +581,17 @@
             } else { S.az -= dx * 0.006; S.el = Math.max(0.02, Math.min(1.52, S.el + dy * 0.006)); }
             p.x = e.clientX; p.y = e.clientY; S.sucio = true;
         });
-        on(cv, 'wheel', function (e) { e.preventDefault(); S.tween = null; S.d = Math.max(3, Math.min(300, S.d * Math.exp(e.deltaY * 0.0012))); S.sucio = true; }, { passive: false });
+        on(cv, 'wheel', function (e) { e.preventDefault(); if (S.rec) return; S.tween = null; S.d = Math.max(3, Math.min(300, S.d * Math.exp(e.deltaY * 0.0012))); S.sucio = true; }, { passive: false });
         on(cv, 'contextmenu', function (e) { e.preventDefault(); });
         on(global, 'resize', function () { S.sucio = true; });
-        on(global, 'keydown', function (e) { if (e.key === 'Escape') cerrar(); });
+        on(global, 'keydown', function (e) {
+            if (e.key === 'Escape') { if (S.rec) salirRec(S); else cerrar(); return; }
+            if (!S.rec) return;
+            var k = String(e.key).toLowerCase();
+            if (k === 'shift' || /^(w|a|s|d|arrowup|arrowdown|arrowleft|arrowright)$/.test(k)) { S.rec.keys[k] = true; if (k.indexOf('arrow') === 0) e.preventDefault(); }
+        });
+        on(global, 'keyup', function (e) { if (S.rec) delete S.rec.keys[String(e.key).toLowerCase()]; });
+        on(global, 'blur', function () { if (S.rec) S.rec.keys = {}; });
         on(ov, 'click', function (e) {
             var b = e.target.closest('button'); if (!b) return;
             var a = b.getAttribute('data-a'), v = b.getAttribute('data-v'), h = b.getAttribute('data-h'), t = b.getAttribute('data-t');
@@ -504,8 +603,10 @@
             if (t === 'explotar') { var on_ = b.classList.toggle('on'); S.explotar = on_ ? 2.2 : 0; S.shSucio = true; S.sucio = true; }
             if (t === 'entorno') { var on2 = b.classList.toggle('on'); S.entorno = on2 ? 1 : 0; S.shSucio = true; S.sucio = true; }
             if (t === 'girar') { S.girar = b.classList.toggle('on'); S.tween = null; }
+            if (t === 'recorrer') entrarRec(S);
+            if (t === 'orbitar') salirRec(S);
         });
-        on(ov, 'change', function (e) { var s = e.target.closest('[data-s="pisos"]'); if (!s) return; S.maxPiso = +s.value; S.shSucio = true; S.sucio = true; });
+        on(ov, 'change', function (e) { var q = e.target.closest('[data-s="ir"]'); if (q) { irAmbiente(S, q.value); return; } var s = e.target.closest('[data-s="pisos"]'); if (!s) return; S.maxPiso = +s.value; S.shSucio = true; S.sucio = true; });
     }
 
     /* ---- exportar PNG (renderiza de nuevo, a mayor resolución, y devuelve el visor a su tamaño) ---- */

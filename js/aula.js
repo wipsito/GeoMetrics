@@ -670,23 +670,48 @@ function aulaSetAvatarEl(el, user, fallbackText) {
     }
 }
 
+function aulaNormMateria(t) {
+    return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/* ¿el usuario puede ver esta materia? (docentes: todas; estudiantes: solo las marcadas al registrarse) */
+function aulaUsuarioTieneMateria(user, nombre) {
+    user = user || aulaGetSession();
+    if (!user) return true;
+    if (user.rol === 'docente' || user.rol === 'admin') return true;
+    var n = aulaNormMateria(nombre);
+    return aulaNombresMaterias(user).some(function(m) { return aulaNormMateria(m) === n; });
+}
+
 function aulaActualizarMenuMaterias(user) {
     user = user || aulaGetSession();
+    if (user && typeof aulaUsuarioCompleto === 'function') { try { user = aulaUsuarioCompleto(user) || user; } catch (e) {} }
     var cards = document.querySelectorAll('.menu-card[data-materia]');
-    if (!user) {
-        cards.forEach(function(c) { c.style.display = ''; });
-        return;
-    }
-    if (user.rol === 'docente') {
-        cards.forEach(function(c) { c.style.display = ''; });
-        return;
-    }
-    var mats = aulaNombresMaterias(user);
     cards.forEach(function(c) {
-        var m = c.getAttribute('data-materia');
-        c.style.display = (mats.indexOf(m) !== -1) ? '' : 'none';
+        var visible = !user || aulaUsuarioTieneMateria(user, c.getAttribute('data-materia'));
+        /* !important: el rediseño del menú fija display:flex!important y un display:none normal no lo vencía */
+        if (visible) { c.removeAttribute('hidden'); c.style.removeProperty('display'); }
+        else { c.setAttribute('hidden', ''); c.style.setProperty('display', 'none', 'important'); }
     });
 }
+
+/* el menú se vuelve a filtrar cada vez que se muestra o se rehace (login, cambio de usuario, rediseño) */
+(function() {
+    function reaplicar() { try { aulaActualizarMenuMaterias(); } catch (e) {} }
+    function iniciar() {
+        var menu = document.getElementById('pantallaMenu');
+        if (!menu) return;
+        reaplicar();
+        new MutationObserver(function(muts) {
+            for (var i = 0; i < muts.length; i++) {
+                var m = muts[i];
+                if (m.type === 'attributes' && m.target === menu) { reaplicar(); return; }
+                if (m.type === 'childList' && m.addedNodes.length) { reaplicar(); return; }
+            }
+        }).observe(menu, { attributes: true, attributeFilter: ['style', 'class', 'hidden'], childList: true, subtree: true });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
+})();
 
 function aulaNombresAleatorios() {
     var nombres = ['Andrés Felipe', 'Camila Andrea', 'Juan Pablo', 'María José', 'Santiago', 'Valentina', 'Diego Alejandro', 'Laura Sofía', 'Carlos Andrés', 'Isabella'];
