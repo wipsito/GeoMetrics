@@ -510,10 +510,10 @@
             var im = new Image();
             im.onload = function () {
                 var k = Math.min(1, ancho / im.width), c = doc.createElement('canvas');
-                c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-                c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); ok(c.toDataURL('image/jpeg', .92));
+                c.width = Math.max(256, Math.round(im.width * k / 8) * 8); c.height = Math.max(256, Math.round(im.height * k / 8) * 8);
+                c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); var u = c.toDataURL('image/jpeg', .92); u = { url: u, w: c.width, h: c.height }; ok(u);
             };
-            im.onerror = function () { ok(url); };
+            im.onerror = function () { ok({ url: url, w: 768, h: 512 }); };
             im.src = url;
         });
     }
@@ -564,10 +564,12 @@
         var prompt = String(global.__civixRenderPrompt || promptPorDefecto(S));
         var m = modal(S, '<p class="cxb-cargando">✨ Generando el render fotorrealista… puede tardar entre 20 y 60 segundos.</p>');
         var captura0 = captura(S, 1);
-        Promise.all([reducir(captura0, 1536), tokenSesion()]).then(function (r) {
+        Promise.all([reducir(captura0, 768), tokenSesion()]).then(function (rr) {
+            var r = [rr[0].url, rr[1], rr[0]];
             var h = {}; if (r[1]) h.Authorization = 'Bearer ' + r[1];
             var fd = new FormData();
             fd.append('image', aBlob(r[0]), 'vista.jpg'); fd.append('prompt', prompt);
+            fd.append('w', String(r[2].w)); fd.append('h', String(r[2].h));
             return fetch(url, { method: 'POST', headers: h, body: fd });
         }).then(function (resp) { return resp.json().catch(function () { return {}; }).then(function (d) { if (!resp.ok || !d.image) throw new Error(d.error || ('HTTP ' + resp.status)); return d; }); })
             .then(function (d) {
