@@ -31,3 +31,17 @@ Abre en el navegador `https://TU-WORKER.workers.dev/api/render/status`:
 - `{"enabled":true,"providers":[…]}` → todo bien; mira `npx wrangler tail` mientras generas el render.
 El visor también intenta este diagnóstico solo y escribe la causa en la ventana de error.
 (wrangler.toml ahora trae `compatibility_flags = ["nodejs_compat"]`; hay que volver a desplegar.)
+
+## Render GRATIS con Workers AI (sin clave de pago)
+La API de Gemini NO incluye generación de imágenes en su plan gratuito, y Groq no genera imágenes.
+La opción gratis es Cloudflare Workers AI (10 000 neuronas/día, sin tarjeta), que ya viene activada:
+`wrangler.toml` trae `[ai] binding = "AI"`. Solo hay que desplegar:
+```
+cd backend/cloudflare-worker
+npx wrangler deploy
+```
+Comprueba `https://TU-WORKER.workers.dev/api/render/status` → debe decir `"providers":["cloudflare"]`.
+Ajustes opcionales (variables en wrangler.toml, sección [vars]):
+- `CF_STRENGTH` (0.3–0.8, por defecto 0.55): menor = más fiel a la maqueta, mayor = más fotográfico.
+- `CF_IMAGE_MODEL`: por defecto `@cf/runwayml/stable-diffusion-v1-5-img2img`; para más calidad prueba `@cf/stabilityai/stable-diffusion-xl-base-1.0` (gasta más neuronas).
+Límite: es Stable Diffusion img2img, no un modelo de edición como Gemini/OpenAI; respeta la silueta pero puede cambiar detalles.
