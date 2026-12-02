@@ -1,6 +1,7 @@
 name = "geometrics-civix"
 main = "worker.js"
 compatibility_date = "2024-09-01"
+compatibility_flags = ["nodejs_compat"]
 
 [vars]
 # Calificador de quices (quiz.js). Son identificadores públicos del proyecto, no secretos.

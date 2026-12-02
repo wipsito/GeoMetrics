@@ -422,20 +422,23 @@ const RENDER_FIDELIDAD = 'Keep the exact building volumes, proportions, openings
   + 'No people, no text, no watermarks. ';
 
 function b64ToBytes(b64) {
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
   const bin = atob(b64); const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
 function bytesToB64(bytes) {
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
   let bin = ''; const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
   return btoa(bin);
 }
+async function blobToB64(blob) { return bytesToB64(new Uint8Array(await blob.arrayBuffer())); }
 
-async function renderOpenAI(env, b64, prompt) {
+async function renderOpenAI(env, imgBlob, prompt) {
   const fd = new FormData();
   fd.append('model', env.OPENAI_IMAGE_MODEL || 'gpt-image-1');
-  fd.append('image', new Blob([b64ToBytes(b64)], { type: 'image/png' }), 'vista.png');
+  fd.append('image', imgBlob, /png/.test(imgBlob.type) ? 'vista.png' : 'vista.jpg');
   fd.append('prompt', prompt);
   fd.append('size', env.OPENAI_IMAGE_SIZE || '1536x1024');
   fd.append('quality', env.OPENAI_IMAGE_QUALITY || 'high');
@@ -448,13 +451,14 @@ async function renderOpenAI(env, b64, prompt) {
   throw new Error('OpenAI no devolvió imagen');
 }
 
-async function renderGemini(env, b64, prompt) {
+async function renderGemini(env, imgBlob, prompt) {
+  const b64 = await blobToB64(imgBlob), mime = imgBlob.type || 'image/jpeg';
   const key = env.GEMINI_API_KEY || env.GOOGLE_API_KEY;
   const model = env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
   const r = await fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/png', data: b64 } }] }], generationConfig: { responseModalities: ['IMAGE', 'TEXT'] } })
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: b64 } }] }], generationConfig: { responseModalities: ['IMAGE', 'TEXT'] } })
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((d.error && d.error.message) || ('Gemini HTTP ' + r.status));
@@ -463,9 +467,9 @@ async function renderGemini(env, b64, prompt) {
   throw new Error('Gemini no devolvió imagen');
 }
 
-async function renderStability(env, b64, prompt) {
+async function renderStability(env, imgBlob, prompt) {
   const fd = new FormData();
-  fd.append('image', new Blob([b64ToBytes(b64)], { type: 'image/png' }), 'vista.png');
+  fd.append('image', imgBlob, /png/.test(imgBlob.type) ? 'vista.png' : 'vista.jpg');
   fd.append('prompt', prompt.slice(0, 9000));
   fd.append('control_strength', env.STABILITY_CONTROL || '0.75');
   fd.append('output_format', 'png');
@@ -475,33 +479,43 @@ async function renderStability(env, b64, prompt) {
 }
 
 async function handleRender(request, env, origin) {
-  let body;
-  try { body = await request.json(); } catch (e) { return json(400, { error: 'JSON invalido' }, origin); }
-
   if (env.RENDER_PUBLIC !== '1') {
     const auth = request.headers.get('Authorization') || '';
     const tok = auth.replace(/^Bearer\s+/i, '');
     try { await verifyIdToken(tok, env); } catch (e) { return json(e && e.status ? e.status : 401, { error: 'Inicia sesión para generar renders.' }, origin); }
   }
 
-  const m = /^data:image\/(?:png|jpeg|jpg|webp);base64,(.+)$/i.exec(String(body.image || ''));
-  if (!m) return json(400, { error: 'Falta la captura del visor (image en base64).' }, origin);
-  const b64 = m[1];
-  if (b64.length > 8 * 1024 * 1024) return json(413, { error: 'La captura es demasiado grande.' }, origin);
-  const prompt = RENDER_FIDELIDAD + String(body.prompt || '').slice(0, 3500);
+  /* multipart: la imagen viaja como archivo y se reenvía tal cual (sin decodificar base64: ahorra CPU del Worker) */
+  let imgBlob = null, promptUsuario = '', pedido = '';
+  const ct = request.headers.get('Content-Type') || '';
+  try {
+    if (/multipart\/form-data/i.test(ct)) {
+      const fd = await request.formData();
+      const f = fd.get('image');
+      if (f && typeof f !== 'string') imgBlob = f;
+      promptUsuario = String(fd.get('prompt') || ''); pedido = String(fd.get('provider') || '').toLowerCase();
+    } else {
+      const body = await request.json();
+      const m = /^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i.exec(String(body.image || ''));
+      if (m) imgBlob = new Blob([b64ToBytes(m[2])], { type: m[1] });
+      promptUsuario = String(body.prompt || ''); pedido = String(body.provider || '').toLowerCase();
+    }
+  } catch (e) { return json(400, { error: 'Cuerpo inválido.' }, origin); }
+  if (!imgBlob) return json(400, { error: 'Falta la captura del visor (campo image).' }, origin);
+  if (imgBlob.size > 8 * 1024 * 1024) return json(413, { error: 'La captura es demasiado grande.' }, origin);
+  const prompt = RENDER_FIDELIDAD + promptUsuario.slice(0, 3500);
 
   const disp = [];
   if (env.OPENAI_API_KEY) disp.push('openai');
   if (env.GEMINI_API_KEY || env.GOOGLE_API_KEY) disp.push('gemini');
   if (env.STABILITY_API_KEY) disp.push('stability');
   if (!disp.length) return json(500, { error: 'No hay clave de imágenes en el Worker. Ejecuta: npx wrangler secret put OPENAI_API_KEY (o GEMINI_API_KEY / STABILITY_API_KEY).' }, origin);
-  const pedido = String(body.provider || '').toLowerCase();
   const provider = disp.includes(pedido) ? pedido : (env.RENDER_PROVIDER && disp.includes(env.RENDER_PROVIDER) ? env.RENDER_PROVIDER : disp[0]);
 
   try {
-    const out = provider === 'openai' ? await renderOpenAI(env, b64, prompt)
-      : provider === 'gemini' ? await renderGemini(env, b64, prompt)
-      : await renderStability(env, b64, prompt);
+    const out = provider === 'openai' ? await renderOpenAI(env, imgBlob, prompt)
+      : provider === 'gemini' ? await renderGemini(env, imgBlob, prompt)
+      : await renderStability(env, imgBlob, prompt);
     return json(200, { ok: true, provider, image: 'data:image/png;base64,' + out }, origin);
   } catch (e) {
     return json(502, { error: 'No se pudo generar el render (' + provider + '): ' + (e && e.message ? e.message : e) }, origin);
