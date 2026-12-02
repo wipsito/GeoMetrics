@@ -3,7 +3,13 @@ main = "worker.js"
 compatibility_date = "2024-09-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Render fotorrealista GRATIS con Workers AI (10 000 neuronas/día, sin tarjeta)
+[ai]
+binding = "AI"
+
 [vars]
+# Generador de imágenes del botón de render: "cloudflare" (gratis) | "openai" | "gemini" | "stability"
+RENDER_PROVIDER = "cloudflare"
 # Calificador de quices (quiz.js). Son identificadores públicos del proyecto, no secretos.
 FIREBASE_PROJECT_ID = "geometrics-c9369"
 FIREBASE_DB_URL = "https://geometrics-c9369-default-rtdb.firebaseio.com"

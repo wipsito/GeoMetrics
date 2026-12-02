@@ -413,7 +413,7 @@ async function handleConvert(request, env, url, origin) {
    RENDER FOTORREALISTA (Planos / Render 3D)
    POST /api/render  { image: 'data:image/png;base64,...', prompt: '...', provider?: 'openai'|'gemini'|'stability' }
    Toma la captura del visor 3D (Babylon) y la convierte en una imagen fotorrealista respetando la volumetría.
-   Secretos (wrangler secret put ...): OPENAI_API_KEY | GEMINI_API_KEY | STABILITY_API_KEY
+   Gratis: binding [ai] (Workers AI).  De pago, secretos (wrangler secret put ...): OPENAI_API_KEY | GEMINI_API_KEY | STABILITY_API_KEY
    Requiere sesión de Firebase (Authorization: Bearer <idToken>) salvo que RENDER_PUBLIC = "1".
    ===================================================================================== */
 const RENDER_FIDELIDAD = 'Keep the exact building volumes, proportions, openings, camera angle and framing of the input image. '
@@ -478,6 +478,29 @@ async function renderStability(env, imgBlob, prompt) {
   return bytesToB64(new Uint8Array(await r.arrayBuffer()));
 }
 
+/* Workers AI (gratis: 10 000 neuronas/día, sin tarjeta). img2img de Stable Diffusion: parte de la captura y la re-pinta.
+   Se usa el binding [ai] de wrangler.toml; no hay clave que guardar. Modelo: CF_IMAGE_MODEL (por defecto SD 1.5 img2img). */
+async function renderCloudflare(env, imgBlob, promptUsuario, dims) {
+  const modelo = env.CF_IMAGE_MODEL || '@cf/runwayml/stable-diffusion-v1-5-img2img';
+  const bytes = new Uint8Array(await imgBlob.arrayBuffer());
+  const xl = /xl/i.test(modelo);
+  /* los modelos SD leen ~77 tokens de prompt: se envía solo lo esencial */
+  const prompt = (promptUsuario.replace(/\s+/g, ' ').slice(0, 320) + ', photorealistic architectural photography, realistic materials, sharp details').trim();
+  const entrada = {
+    prompt,
+    negative_prompt: 'cartoon, low-poly, 3d render look, blurry, distorted geometry, extra floors, text, watermark, people',
+    strength: Number(env.CF_STRENGTH || 0.55),          /* menor = más fiel a la maqueta */
+    guidance: Number(env.CF_GUIDANCE || 7.5),
+    num_steps: Number(env.CF_STEPS || 20)
+  };
+  if (dims && dims.w && dims.h) { entrada.width = dims.w; entrada.height = dims.h; }
+  if (xl) entrada.image_b64 = bytesToB64(bytes); else entrada.image = Array.from(bytes);
+  const out = await env.AI.run(modelo, entrada);
+  const buf = out && out.image ? b64ToBytes(out.image) : new Uint8Array(await new Response(out).arrayBuffer());
+  if (!buf.length) throw new Error('Workers AI no devolvió imagen');
+  return bytesToB64(buf);
+}
+
 async function handleRender(request, env, origin) {
   if (env.RENDER_PUBLIC !== '1') {
     const auth = request.headers.get('Authorization') || '';
@@ -486,7 +509,7 @@ async function handleRender(request, env, origin) {
   }
 
   /* multipart: la imagen viaja como archivo y se reenvía tal cual (sin decodificar base64: ahorra CPU del Worker) */
-  let imgBlob = null, promptUsuario = '', pedido = '';
+  let imgBlob = null, promptUsuario = '', pedido = '', dims = null;
   const ct = request.headers.get('Content-Type') || '';
   try {
     if (/multipart\/form-data/i.test(ct)) {
@@ -494,6 +517,8 @@ async function handleRender(request, env, origin) {
       const f = fd.get('image');
       if (f && typeof f !== 'string') imgBlob = f;
       promptUsuario = String(fd.get('prompt') || ''); pedido = String(fd.get('provider') || '').toLowerCase();
+      const w = parseInt(fd.get('w'), 10), h = parseInt(fd.get('h'), 10);
+      if (w >= 256 && h >= 256 && w <= 1024 && h <= 1024) dims = { w: w - (w % 8), h: h - (h % 8) };
     } else {
       const body = await request.json();
       const m = /^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i.exec(String(body.image || ''));
@@ -509,12 +534,17 @@ async function handleRender(request, env, origin) {
   if (env.OPENAI_API_KEY) disp.push('openai');
   if (env.GEMINI_API_KEY || env.GOOGLE_API_KEY) disp.push('gemini');
   if (env.STABILITY_API_KEY) disp.push('stability');
-  if (!disp.length) return json(500, { error: 'No hay clave de imágenes en el Worker. Ejecuta: npx wrangler secret put OPENAI_API_KEY (o GEMINI_API_KEY / STABILITY_API_KEY).' }, origin);
-  const provider = disp.includes(pedido) ? pedido : (env.RENDER_PROVIDER && disp.includes(env.RENDER_PROVIDER) ? env.RENDER_PROVIDER : disp[0]);
+  if (env.AI) disp.push('cloudflare');
+  if (!disp.length) return json(500, { error: 'No hay generador de imágenes en el Worker. Gratis: añade [ai] binding = "AI" en wrangler.toml y despliega. De pago: npx wrangler secret put OPENAI_API_KEY (o GEMINI_API_KEY / STABILITY_API_KEY).' }, origin);
+  /* orden de preferencia: el que pida el cliente, RENDER_PROVIDER, y por defecto el GRATIS (Workers AI) antes que los de pago */
+  const provider = disp.includes(pedido) ? pedido
+    : (env.RENDER_PROVIDER && disp.includes(env.RENDER_PROVIDER) ? env.RENDER_PROVIDER
+    : (disp.includes('cloudflare') ? 'cloudflare' : disp[0]));
 
   try {
     const out = provider === 'openai' ? await renderOpenAI(env, imgBlob, prompt)
       : provider === 'gemini' ? await renderGemini(env, imgBlob, prompt)
+      : provider === 'cloudflare' ? await renderCloudflare(env, imgBlob, promptUsuario, dims)
       : await renderStability(env, imgBlob, prompt);
     return json(200, { ok: true, provider, image: 'data:image/png;base64,' + out }, origin);
   } catch (e) {
@@ -541,6 +571,7 @@ export default {
       if (env.OPENAI_API_KEY) prov.push('openai');
       if (env.GEMINI_API_KEY || env.GOOGLE_API_KEY) prov.push('gemini');
       if (env.STABILITY_API_KEY) prov.push('stability');
+      if (env.AI) prov.push('cloudflare');
       return json(200, { enabled: prov.length > 0, providers: prov, auth: env.RENDER_PUBLIC !== '1' }, origin);
     }
     if (url.pathname === '/api/render' && request.method === 'POST') {
