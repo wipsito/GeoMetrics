@@ -373,6 +373,23 @@
         }).join('');
         if (tutor) { tutor.querySelector('.tt-globo').appendChild(pasos); lab.classList.add('inm-con-tutor'); }
         else { var barra = el('div', 'inm-bar'); barra.appendChild(pasos); stage.appendChild(barra); }
+        /* modo «Sin tutor»: los pasos numerados salen del tutor y quedan en su propia barra inferior */
+        if (tutor) {
+            var barraSin = null;
+            var ubicarPasos = function () {
+                if (!lab.isConnected) { doc.removeEventListener('gm-tutor-modo', ubicarPasos); return; }
+                var sin = global.GeoTutorModo && !global.GeoTutorModo.con();
+                if (sin) {
+                    if (!barraSin) { barraSin = el('div', 'inm-bar'); stage.appendChild(barraSin); }
+                    barraSin.appendChild(pasos); barraSin.hidden = false; lab.classList.remove('inm-con-tutor');
+                } else {
+                    tutor.querySelector('.tt-globo').appendChild(pasos); lab.classList.add('inm-con-tutor');
+                    if (barraSin) barraSin.hidden = true;
+                }
+            };
+            doc.addEventListener('gm-tutor-modo', ubicarPasos);
+            ubicarPasos();
+        }
         pasos.addEventListener('click', function (e) {
             var b = e.target.closest('button[data-i]'); if (!b) return;
             var li = lab.querySelectorAll('.lab3d-phases li')[+b.getAttribute('data-i')];

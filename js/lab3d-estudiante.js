@@ -281,7 +281,7 @@
         /* primero intenta el audio grabado de esta parte; si no existe, usa la voz del navegador */
         function hablar() {
             callar();
-            if (!VOZ.on || !frags[fi] || !TUTOR || !arrancado || frags[fi].pres) return;   /* en silencio hasta «Iniciar ensayo»; la presentación nunca se dice en voz alta */
+            if (!activo || !VOZ.on || !frags[fi] || !TUTOR || !arrancado || frags[fi].pres) return;   /* en silencio hasta «Iniciar ensayo»; la presentación nunca se dice en voz alta */
             var src = srcDe(fase, fi), txt = ultimo;
             if (FALTA[src]) { decir(txt); return; }
             var a = PRECARGA[src] || new Audio(src), yo = fi, fz = fase; delete PRECARGA[src]; sonando = a;
@@ -307,7 +307,7 @@
             a.src = src; PRECARGA[src] = a;
         }
         function decir(txt) {
-            if (!VOZ.on || !txt || !global.speechSynthesis || !arrancado) return;
+            if (!activo || !VOZ.on || !txt || !global.speechSynthesis || !arrancado) return;
             try {
                 speechSynthesis.cancel();
                 var u = new SpeechSynthesisUtterance(paraVoz(txt)), v = mejorVoz();
@@ -479,7 +479,7 @@
             return archivoAudio(tipo, fz, fz === fase ? k - nIntro : k);
         }
         function revisar() {
-            if (!host.isConnected || inst.disposed) { clearInterval(tRev); clearInterval(tEsc); doc.removeEventListener('tt-tutor', alCambiar); return; }
+            if (!host.isConnected || inst.disposed) { clearInterval(tRev); clearInterval(tEsc); doc.removeEventListener('tt-tutor', alCambiar); doc.removeEventListener('gm-tutor-modo', aplicarModo); return; }
             var p = inst.p || 0, k = 0;
             for (var i = 0; i < phases.length; i++) if (p >= phases[i].a) k = i;
             if (k !== fase) {
@@ -504,10 +504,21 @@
                 }
             }
         }
-        if (tglInput) tglInput.addEventListener('change', function () {
-            activo = this.checked; if (!activo) { esperando = false; globo.classList.remove('tt-espera'); }
+        /* «Con tutor / Sin tutor» (js/tutor-modo.js): sin tutor el simulador se ve completo, sin voz, sin globo y sin pausas */
+        var GTM = global.GeoTutorModo;
+        function aplicarModo() {
+            var con = !GTM || GTM.con(), estabaEsperando = esperando;
+            activo = con; box.hidden = !con;
+            if (tglInput) tglInput.checked = con;
+            if (!con) { callar(); esperando = false; globo.classList.remove('tt-espera'); }
             ponerTope(); pintarBoton();
+            /* si el ensayo estaba detenido esperando al tutor, sigue solo */
+            if (!con && estabaEsperando && !inst.playing && (inst.p || 0) < 0.999 && btnPlay) btnPlay.click();
+        }
+        if (tglInput) tglInput.addEventListener('change', function () {
+            if (GTM) GTM.set(this.checked ? 'con' : 'sin'); else { activo = this.checked; box.hidden = !activo; if (!activo) callar(); ponerTope(); pintarBoton(); }
         });
+        doc.addEventListener('gm-tutor-modo', aplicarModo);
 
         /* ---- elegir tutor (hombre o mujer) ---- */
         var panelElegir = box.querySelector('.tt-elegir');
@@ -529,6 +540,7 @@
         doc.addEventListener('tt-tutor', alCambiar);
         pintarTutor();
         var tRev = setInterval(revisar, 250);
+        aplicarModo();
         revisar();
     }
 
