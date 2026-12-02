@@ -478,27 +478,58 @@ async function renderStability(env, imgBlob, prompt) {
   return bytesToB64(new Uint8Array(await r.arrayBuffer()));
 }
 
-/* Workers AI (gratis: 10 000 neuronas/día, sin tarjeta). img2img de Stable Diffusion: parte de la captura y la re-pinta.
-   Se usa el binding [ai] de wrangler.toml; no hay clave que guardar. Modelo: CF_IMAGE_MODEL (por defecto SD 1.5 img2img). */
-async function renderCloudflare(env, imgBlob, promptUsuario, dims) {
-  const modelo = env.CF_IMAGE_MODEL || '@cf/runwayml/stable-diffusion-v1-5-img2img';
-  const bytes = new Uint8Array(await imgBlob.arrayBuffer());
-  const xl = /xl/i.test(modelo);
-  /* los modelos SD leen ~77 tokens de prompt: se envía solo lo esencial */
-  const prompt = (promptUsuario.replace(/\s+/g, ' ').slice(0, 320) + ', photorealistic architectural photography, realistic materials, sharp details').trim();
-  const entrada = {
-    prompt,
-    negative_prompt: 'cartoon, low-poly, 3d render look, blurry, distorted geometry, extra floors, text, watermark, people',
-    strength: Number(env.CF_STRENGTH || 0.55),          /* menor = más fiel a la maqueta */
-    guidance: Number(env.CF_GUIDANCE || 7.5),
-    num_steps: Number(env.CF_STEPS || 20)
-  };
-  if (dims && dims.w && dims.h) { entrada.width = dims.w; entrada.height = dims.h; }
-  if (xl) entrada.image_b64 = bytesToB64(bytes); else entrada.image = Array.from(bytes);
-  const out = await env.AI.run(modelo, entrada);
-  const buf = out && out.image ? b64ToBytes(out.image) : new Uint8Array(await new Response(out).arrayBuffer());
-  if (!buf.length) throw new Error('Workers AI no devolvió imagen');
+/* Workers AI (gratis: 10 000 neuronas/día, sin tarjeta). Parte de la captura y la re-pinta.
+   Cloudflare retira o restringe modelos con el tiempo (error 5018 «This account is not allowed to access …»), así que se prueba
+   una CADENA de modelos y se usa el primero que la cuenta pueda usar. CF_IMAGE_MODEL (opcional) va primero en la cadena. */
+const CF_MODELOS = [
+  '@cf/black-forest-labs/flux-2-klein-4b',        /* edición de imagen (mantiene la maqueta); entrada multipart */
+  '@cf/black-forest-labs/flux-2-klein-9b',
+  '@cf/stabilityai/stable-diffusion-xl-base-1.0', /* img2img */
+  '@cf/runwayml/stable-diffusion-v1-5-img2img'    /* el de antes, por si la cuenta aún lo tiene */
+];
+function cfEsFlux(m) { return /flux-2/i.test(m); }
+async function renderCloudflareUno(env, modelo, imgBlob, promptUsuario, dims) {
+  const promptBase = promptUsuario.replace(/\s+/g, ' ').trim();
+  let out;
+  if (cfEsFlux(modelo)) {
+    /* FLUX.2: edición con imagen de referencia. El prompt admite texto largo. */
+    const fd = new FormData();
+    fd.append('prompt', RENDER_FIDELIDAD + promptBase.slice(0, 1500));
+    fd.append('input_image_0', imgBlob, /png/.test(imgBlob.type) ? 'vista.png' : 'vista.jpg');
+    if (dims && dims.w && dims.h) { fd.append('width', String(dims.w)); fd.append('height', String(dims.h)); }
+    const req = new Request('http://render.local', { method: 'POST', body: fd });
+    out = await env.AI.run(modelo, { multipart: { body: req.body, contentType: req.headers.get('content-type') } });
+  } else {
+    const bytes = new Uint8Array(await imgBlob.arrayBuffer());
+    const xl = /xl/i.test(modelo);
+    /* los modelos SD leen ~77 tokens de prompt: se envía solo lo esencial */
+    const entrada = {
+      prompt: (promptBase.slice(0, 320) + ', photorealistic architectural photography, realistic materials, sharp details').trim(),
+      negative_prompt: 'cartoon, low-poly, 3d render look, blurry, distorted geometry, extra floors, text, watermark, people',
+      strength: Number(env.CF_STRENGTH || 0.55),          /* menor = más fiel a la maqueta */
+      guidance: Number(env.CF_GUIDANCE || 7.5),
+      num_steps: Number(env.CF_STEPS || 20)
+    };
+    if (dims && dims.w && dims.h) { entrada.width = dims.w; entrada.height = dims.h; }
+    if (xl) entrada.image_b64 = bytesToB64(bytes); else entrada.image = Array.from(bytes);
+    out = await env.AI.run(modelo, entrada);
+  }
+  let buf;
+  if (out && typeof out.image === 'string') buf = b64ToBytes(out.image.replace(/^data:[^,]+,/, ''));
+  else if (out && out.result && typeof out.result.image === 'string') buf = b64ToBytes(out.result.image);
+  else buf = new Uint8Array(await new Response(out).arrayBuffer());
+  if (!buf || !buf.length) throw new Error('Workers AI no devolvió imagen');
   return bytesToB64(buf);
+}
+async function renderCloudflare(env, imgBlob, promptUsuario, dims) {
+  const cadena = []; if (env.CF_IMAGE_MODEL) cadena.push(env.CF_IMAGE_MODEL);
+  CF_MODELOS.forEach(m => { if (!cadena.includes(m)) cadena.push(m); });
+  const fallos = [];
+  for (const modelo of cadena) {
+    try { return await renderCloudflareUno(env, modelo, imgBlob, promptUsuario, dims); }
+    catch (e) { fallos.push(modelo.split('/').pop() + ': ' + (e && e.message ? e.message : e)); }
+  }
+  throw new Error('ningún modelo de Workers AI pudo generar la imagen → ' + fallos.join(' | '));
 }
 
 async function handleRender(request, env, origin) {
