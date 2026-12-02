@@ -45,3 +45,12 @@ Ajustes opcionales (variables en wrangler.toml, sección [vars]):
 - `CF_STRENGTH` (0.3–0.8, por defecto 0.55): menor = más fiel a la maqueta, mayor = más fotográfico.
 - `CF_IMAGE_MODEL`: por defecto `@cf/runwayml/stable-diffusion-v1-5-img2img`; para más calidad prueba `@cf/stabilityai/stable-diffusion-xl-base-1.0` (gasta más neuronas).
 Límite: es Stable Diffusion img2img, no un modelo de edición como Gemini/OpenAI; respeta la silueta pero puede cambiar detalles.
+
+## Error 5018 «This account is not allowed to access @cf/runwayml/…»
+Cloudflare restringió ese modelo para tu cuenta. El Worker ahora prueba en orden FLUX.2 klein 4B → klein 9B → SDXL → SD 1.5
+y usa el primero disponible (si uno falla, el mensaje de error enumera cada intento). Solo hay que volver a desplegar:
+```
+cd backend/cloudflare-worker
+npx wrangler deploy
+```
+Para forzar un modelo, define `CF_IMAGE_MODEL` en `[vars]` de wrangler.toml; irá primero en la cadena.
