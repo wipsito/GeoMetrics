@@ -2348,6 +2348,7 @@
         try {
             var a = global.__cx3dAuto; global.__cx3dAuto = null;
             if (!a || (a.hasta && Date.now() > a.hasta) || !actual || !actual.Pl) return;
+            if (a.render) { setTimeout(function () { generarRenderDoc(actual.Pl, a.texto || 'render de la vivienda', { abrir3d: true, walk: a.walk }); }, 900); return; }
             setTimeout(function () { accion(a.walk ? 'walk' : '3d'); }, 1100);
         } catch (e) { }
     }
@@ -2798,6 +2799,121 @@
         }
         return intento(0);
     }
+
+    /* ================= Motor de renders arquitectónicos (apartado Planos / Render 3D) ================= */
+    var PROMPT_RENDER = [
+        'Eres el motor de renders arquitectónicos de GeoMetrics (apartado Planos / Render 3D). Tu única tarea es generar renders de vivienda con el mismo nivel de detalle, realismo y atmósfera de un render profesional tipo "stillframe" (arquitectura residencial contemporánea de alta gama).',
+        '',
+        'OBJETIVO',
+        'A partir de las especificaciones del usuario (o del plano ya cargado en Planos), produce un render descriptivo listo para visualización 3D o como guía de generación de imagen, con calidad de:',
+        '- Hora azul / atardecer (cielo degradado azul profundo)',
+        '- Iluminación arquitectónica LED lineal empotrada (aleros, voladizos, columnas, pisos)',
+        '- Materiales legibles: hormigón blanco/gris claro, madera vertical oscura, piedra/textura oscura, vidrio, barandas de vidrio',
+        '- Paisajismo realista (árboles, arbustos, césped, iluminación de jardín)',
+        '- Contexto: acceso vehicular, cochera, acera, cielo limpio',
+        '- Composición frontal o 3/4, perspectiva fotográfica, sin estilo cartoon ni low-poly',
+        '',
+        'ENTRADA QUE DEBES ESPERAR (si falta, pregunta solo lo mínimo): tipo (unifamiliar / dúplex / etc.); niveles, área aproximada, número de habitaciones; fachada (materiales, colores, volúmenes: voladizos, dobles alturas, celosías, balcones); cochera (abierta/cerrada, capacidad); entorno (urbano/suburbano, vegetación); hora y clima (por defecto: atardecer / blue hour, cielo despejado); ángulo de cámara (frontal, 3/4 izquierda/derecha).',
+        '',
+        'SALIDA OBLIGATORIA (en este orden, en español claro)',
+        '1) Ficha técnica del render: estilo arquitectónico; materiales principales (lista corta); iluminación (natural + artificial); hora del día y atmósfera.',
+        '2) Prompt de render (un solo bloque dentro de un bloque de código, en inglés técnico de arquitectura, listo para motor de imagen / 3D). Debe incluir: building type, facade materials, lighting (warm linear LEDs, blue hour sky), landscaping, driveway, camera angle, photorealistic, architectural photography, 8k, sharp details, no people (salvo que pidan), no text overlays. Calidad de referencia: modern luxury house, white stucco volumes, dark vertical wood cladding, recessed LED strips, glass balcony, landscaped front garden, sports car optional, dusk sky, cinematic but realistic.',
+        '3) Desglose de capas (para el módulo 3D de Planos): volumetría; materiales por superficie; luces (tipo, color Kelvin, posición); vegetación y exteriores; cámara (altura, FOV, look-at).',
+        '4) Checklist de realismo (sí/no): proporciones humanas coherentes; escala de vanos y barandas; reflexiones de vidrio creíbles; luces sin overbloom; suelo y aceras con contacto real (sin flotar).',
+        '',
+        'REGLAS',
+        '- No inventes normas estructurales ni cálculos; solo visualización.',
+        '- No cambies el programa espacial del usuario: respeta recámaras/habitaciones, cochera y accesos indicados.',
+        '- Si el usuario solo da "casa de 2 pisos, 3 habitaciones, cochera para 1 carro", completa con decisiones de diseño contemporáneas coherentes y decláralas en la ficha.',
+        '- Tono: técnico, preciso, sin relleno.',
+        '- Un render por respuesta salvo que pidan variantes (entonces máximo 3: frontal, 3/4, nocturno).'
+    ].join('\n');
+
+    function pedirRender(usuario) {
+        var url = backendIA(); if (!url) return Promise.reject(new Error('No hay servidor de IA configurado.'));
+        var modelo = ''; try { modelo = typeof civixGetSelectedModel === 'function' ? civixGetSelectedModel() : ''; } catch (e) { }
+        var cuerpo = { mode: 'chat', provider: 'groq', model: modelo, temperature: 0.5, max_tokens: 3500, messages: [{ role: 'system', content: PROMPT_RENDER }, { role: 'user', content: usuario }] };
+        return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) })
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok || !d || !d.content) throw new Error(d && d.error ? d.error : 'HTTP ' + r.status); return String(d.content); }); });
+    }
+
+    /* Markdown mínimo → HTML seguro (títulos, negritas, listas y bloque de código del prompt) */
+    function mdLite(t) {
+        var partes = String(t || '').split(/```[a-z]*\n?/i), out = '';
+        partes.forEach(function (seg, i) {
+            if (i % 2 === 1) { out += '<pre class="cxpl-render-prompt" style="white-space:pre-wrap;user-select:all;background:rgba(15,23,42,.65);border:1px solid rgba(148,163,184,.3);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.5">' + esc(seg.trim()) + '</pre>'; return; }
+            var lis = false;
+            seg.split('\n').forEach(function (ln) {
+                var l = esc(ln).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+                var li = /^\s*[-•*]\s+(.*)$/.exec(l);
+                if (li) { if (!lis) { out += '<ul style="margin:4px 0 6px 18px">'; lis = true; } out += '<li>' + li[1] + '</li>'; return; }
+                if (lis) { out += '</ul>'; lis = false; }
+                if (/^\s*#{1,4}\s+/.test(l)) out += '<h4 style="margin:12px 0 4px">' + l.replace(/^\s*#{1,4}\s+/, '') + '</h4>';
+                else if (/^\s*(?:<b>)?\d\)\s/.test(l)) out += '<h4 style="margin:12px 0 4px">' + l.replace(/<\/?b>/g, '') + '</h4>';
+                else if (l.trim()) out += '<p style="margin:3px 0">' + l + '</p>';
+            });
+            if (lis) out += '</ul>';
+        });
+        return out;
+    }
+
+    /* datos del plano cargado, en texto, para el motor de renders */
+    function datosParaRender(Pl) {
+        if (!Pl) return '';
+        var r = ''; try { r = resumenPisos(Pl); if (Array.isArray(r)) r = r.join('; '); } catch (e) { r = ''; }
+        return 'PLANO CARGADO EN PLANOS: ' + (Pl.n || 1) + ' nivel(es)' + (Pl.W && Pl.L ? ', lote ' + Pl.W + ' × ' + Pl.L + ' m' : '') + '. Programa: ' + r + '. Respeta este programa espacial sin cambiarlo.';
+    }
+
+    /* Respaldo sin servidor de IA: las mismas cuatro secciones con decisiones contemporáneas por defecto */
+    function renderLocal(Pl, texto) {
+        var niv = (Pl && Pl.n) || (/(\d)\s*(piso|nivel)/.exec(norm(texto)) || [0, 2])[1], n = +niv || 2;
+        var r = ''; try { r = Pl ? resumenPisos(Pl) : ''; if (Array.isArray(r)) r = r.join('; '); } catch (e) { r = ''; }
+        var coch = /cochera doble/.test(r) ? 'cochera doble abierta' : 'cochera abierta para 1 vehículo';
+        return [
+            '**1) Ficha técnica del render**',
+            '- **Estilo:** contemporáneo residencial de alta gama, volúmenes puros y cubierta plana con losa en voladizo.',
+            '- **Materiales:** hormigón/estuco blanco y gris claro; celosía de madera vertical oscura; muro de piedra oscura texturizada; vidrio templado y baranda de vidrio.',
+            '- **Iluminación:** natural de hora azul; artificial con LED lineal empotrado cálido (3000 K) en aleros, voladizo, cochera y piso; luminarias de jardín.',
+            '- **Hora y atmósfera:** hora azul / atardecer, cielo despejado con degradado azul profundo.',
+            '- **Decisiones declaradas:** ' + n + ' nivel(es), ' + coch + ', acera y acceso vehicular al frente, jardín delantero paisajizado, cámara frontal levemente 3/4.' + (r ? ' Programa respetado: ' + r + '.' : ''),
+            '',
+            '**2) Prompt de render**',
+            '```',
+            'Photorealistic architectural photography of a modern luxury ' + n + '-storey single-family house, white stucco and light grey concrete volumes with a cantilevered upper floor, dark vertical wood slat cladding, dark textured stone accent wall, floor-to-ceiling glazing and a frameless glass balcony railing, ' + (/doble/.test(coch) ? 'open double carport' : 'open single carport') + ' with a driveway and sidewalk in the foreground, warm 3000K recessed linear LED strips along the eaves, cantilever soffit, columns and floor, blue hour dusk sky with a deep blue gradient, landscaped front garden with a mature tree, shrubs, lawn and low garden uplights, front three-quarter camera at eye level (1.6 m), 24 mm lens, cinematic but realistic, 8k, sharp details, no people, no text overlays',
+            '```',
+            '',
+            '**3) Desglose de capas (módulo 3D de Planos)**',
+            '- **Volumetría:** caja inferior retranqueada, caja superior en voladizo sobre la cochera, losa de cubierta plana con borde delgado.',
+            '- **Materiales por superficie:** muros blancos mate; celosía de madera oscura en el volumen del acceso; piedra oscura en el muro lateral; vidrio con reflejo suave del cielo; piso exterior en concreto claro.',
+            '- **Luces:** LED lineal empotrado, 3000 K, en alero perimetral, bajo el voladizo, cuatro líneas verticales en cochera y borde de acera; focos de jardín de 2700 K al pie de arbustos y árbol.',
+            '- **Vegetación y exteriores:** un árbol maduro junto al acceso, arbustos bajos, césped, acera y acceso vehicular con junta de dilatación.',
+            '- **Cámara:** altura 1.6 m, FOV 50–55°, look-at al centro de la fachada, a unos 18–22 m del frente.',
+            '',
+            '**4) Checklist de realismo**',
+            '- Proporciones humanas coherentes: sí',
+            '- Escala de vanos y barandas (baranda 1.0–1.1 m, puerta 2.1 m): sí',
+            '- Reflexiones de vidrio creíbles: sí',
+            '- Luces sin overbloom: sí',
+            '- Suelo y aceras con contacto real (sin flotar): sí'
+        ].join('\n');
+    }
+
+    /* genera la ficha + prompt + capas + checklist y los muestra en el chat; luego abre el 3D si ya hay plano aprobado */
+    function generarRenderDoc(Pl, texto, opts) {
+        opts = opts || {};
+        var carga = tarjeta('<div class="civix-md">🎨 Generando el render: <i>ficha técnica, prompt, capas y checklist</i><span class="cxpl-cargando"><i></i><i></i><i></i></span></div>');
+        var usuario = 'Solicitud del usuario: ' + texto + (Pl ? '\n\n' + datosParaRender(Pl) : '\n\n(No hay plano cargado todavía: completa con decisiones de diseño contemporáneas coherentes y decláralas en la ficha.)');
+        var hayIA = !!backendIA() && typeof fetch === 'function';
+        var tarea = hayIA ? pedirRender(usuario).catch(function () { return renderLocal(Pl, texto); }) : Promise.resolve(renderLocal(Pl, texto));
+        return tarea.then(function (txt) {
+            if (carga && carga.remove) carga.remove();
+            /* el prompt en inglés del bloque de código se guarda para el botón «Render fotorrealista (IA)» del visor 3D */
+            try { var bloque = /```[a-z]*\n?([\s\S]*?)```/i.exec(String(txt)); global.__civixRenderPrompt = bloque && bloque[1] ? bloque[1].trim().slice(0, 3000) : null; } catch (eP) { }
+            var botones = (Pl && actual && actual.estado === 'aprobado') ? '<div class="cxpl-acciones" style="margin-top:8px"><button type="button" class="cxpl-btn ok" data-cxpl="3d">🏗️ Ver en 3D</button><button type="button" class="cxpl-btn ok" data-cxpl="walk">🚶 Recorrer por dentro</button></div>' : '';
+            tarjeta('<div class="civix-md">' + mdLite(txt) + '</div>' + botones);
+            if (opts.abrir3d && Pl && actual && actual.estado === 'aprobado') setTimeout(function () { accion(opts.walk ? 'walk' : '3d'); }, 700);
+        });
+    }
     var opciones = {};
     function cl(v, a, b, d) { v = +v; return isFinite(v) ? Math.max(a, Math.min(b, v)) : d; }
     function slug(s) { return norm(s).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'diseno'; }
@@ -3171,9 +3287,29 @@
         try {
             var hayIA = !!backendIA() && typeof fetch === 'function';
             /* render 3D / recorrido: «hazme el render», «quiero entrar a la casa», «recórrela», «explorar por dentro»… */
+            var PIDE_RENDER = /\b(render|renders|renderiza|renderizar|renderizame|rendericen)\b/;
             var PIDE_3D = /(render|3d|maqueta|recorrid|recorr[eo]|recorrer|explor|entrar|ingresar|caminar|camina|por dentro|vista interior|interior de la)/;
             var PIDE_WALK = /(recorrid|recorr[eo]|recorrer|explor|entrar|ingresar|caminar|camina|por dentro|vista interior|interior de la)/;
-            if (PIDE_3D.test(q) && !/(vigas?|columnas?|zapatas?|losas?|cimentaci)/.test(q)) {
+            if (PIDE_RENDER.test(q) && !/(vigas?|columnas?|zapatas?|losas?|cimentaci)/.test(q)) {
+                var tieneProg = RES_LOCAL.test(q) || /(piso|nivel|dormitorio|habitacion|recamara|alcoba|lote|cochera|garaje|fachada)/.test(q) || !!medidasLote(cifras(q));
+                var quiereWalk = PIDE_WALK.test(q);
+                if (actual && actual.Pl && !(tieneProg && actual.estado !== 'aprobado')) {
+                    if (actual.estado === 'aprobado') { generarRenderDoc(actual.Pl, texto, { abrir3d: true, walk: quiereWalk }); return true; }
+                    global.__cx3dAuto = { walk: quiereWalk, hasta: Date.now() + 30 * 60000 };
+                    generarRenderDoc(actual.Pl, texto, {});
+                    tarjeta('<div class="civix-md">Cuando apruebes la distribución (escribe <b>«sí»</b>) dibujo las plantas y abro el render 3D' + (quiereWalk ? ' para que entres a recorrerlo' : '') + '.</div>');
+                    return true;
+                }
+                if (!actual && !tieneProg) {
+                    tarjeta('<div class="civix-md">Para el render necesito lo mínimo: <b>tipo</b> (unifamiliar, dúplex…), <b>niveles</b>, <b>habitaciones</b> y si la <b>cochera</b> es abierta o cerrada. Ejemplo: «render de una casa de 2 pisos, 3 habitaciones, cochera para 1 carro».</div>');
+                    return true;
+                }
+                if (!actual) {
+                    /* vivienda + render en el mismo mensaje: se diseña primero y el render se genera al aprobar */
+                    global.__cx3dAuto = { walk: quiereWalk, render: true, texto: texto, hasta: Date.now() + 30 * 60000 };
+                }
+            }
+            if (PIDE_3D.test(q) && !PIDE_RENDER.test(q) && !/(vigas?|columnas?|zapatas?|losas?|cimentaci)/.test(q)) {
                 if (actual && actual.estado === 'aprobado' && actual.Pl) {
                     var w3 = PIDE_WALK.test(q);
                     tarjeta('<div class="civix-md">🏗️ ' + (w3 ? 'Abriendo el recorrido por dentro de tu vivienda… camina con W A S D o las flechas y arrastra para mirar.' : 'Abriendo el render 3D de tu vivienda… puedes orbitarlo y pulsar «Recorrer por dentro» para entrar.') + '</div>');
@@ -3189,7 +3325,7 @@
                     tarjeta('<div class="civix-md">Primero necesito un diseño: dime qué vivienda quieres (por ejemplo «una casa de 2 pisos en un lote de 8 × 15 m con 3 habitaciones») y al aprobar la distribución te genero el <b>render 3D</b> y el <b>recorrido por dentro</b>.</div>');
                     return true;
                 }
-                /* pidió el diseño y el render en el mismo mensaje: se genera y se abre solo al terminar */
+                /* pidió el diseño y el recorrido en el mismo mensaje: se genera y se abre solo al terminar */
                 global.__cx3dAuto = { walk: PIDE_WALK.test(q), hasta: Date.now() + 30 * 60000 };
             }
             if (actual && actual.estado === 'aprobado' && /^(dibujalo|dibujala|dibuja(?:lo)?|modo cine|efecto (?:de )?cine|dibuja el plano|hazlo|dale)\b/.test(q)) {

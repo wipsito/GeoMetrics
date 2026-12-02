@@ -17,7 +17,9 @@ var AI_CONFIG = {
         { id: 'openai/gpt-oss-120b', label: 'Groq · GPT-OSS 120B', provider: 'groq' }
     ],
     // systemPrompt queda en el servidor
-    systemPrompt: ''
+    systemPrompt: '',
+    // Render fotorrealista con IA (visor 3D de Planos). Si se deja vacío usa la misma URL del Worker con /api/render.
+    renderUrl: ''
 };
 var API_URLS = {
     // Solo se usan si backendUrl está vacío (no recomendado)

@@ -679,6 +679,8 @@ function aulaUsuarioTieneMateria(user, nombre) {
     user = user || aulaGetSession();
     if (!user) return true;
     if (user.rol === 'docente' || user.rol === 'admin') return true;
+    /* administradores: ven todas las materias aunque no las hayan registrado (control de diseño) */
+    try { if (typeof aulaEsAdminEmail === 'function' && aulaEsAdminEmail(user.email)) return true; } catch (e) { }
     var n = aulaNormMateria(nombre);
     return aulaNombresMaterias(user).some(function(m) { return aulaNormMateria(m) === n; });
 }

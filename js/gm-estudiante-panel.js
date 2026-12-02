@@ -94,6 +94,13 @@
         var vencidas = pendientes.filter(function (t) { var l = limiteTarea(t); return l && l < now; });
         var notas = Object.keys(mine).map(function (k) { return mine[k]; }).filter(function (e) { return e.nota != null && e.nota !== '' && !isNaN(Number(e.nota)); }).map(function (e) { return Number(e.nota); });
         var materias = (ctx.materias || []).map(function (m) { return m.nombre; });
+        /* administradores: todas las materias del programa, aunque no las hayan registrado */
+        try {
+            var sesAdm = window.aulaGetSession && window.aulaGetSession();
+            if (sesAdm && window.aulaEsAdminEmail && window.aulaEsAdminEmail(sesAdm.email)) {
+                materias = ['Mecánica de Suelos I', 'Mecánica de Suelos II', 'Resistencia de Materiales', 'Diseño de Mezclas', 'Estructuras I'];
+            }
+        } catch (eAdm) { }
         var seq = ++homeSeq;
 
         function pintar(quizzes) {
