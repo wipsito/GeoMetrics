@@ -309,6 +309,7 @@
         var copas = [], leds = [];
         data.opq.forEach(function (b) {
             var key = clave(b.c);
+            if (key === 'vecino') return;                                /* sin muros ni edificios vecinos alrededor de la vivienda */
             if (key === 'copa') { copas.push(b); return; }
             poner(b, key);
             if (key === 'techo' && (b.z1 - b.z0) < 0.6) leds.push(b);
@@ -446,7 +447,7 @@
         }
     }
     function entrarRec(S) {
-        S.col = S.data.opq.filter(function (b) { return !igual(b.c, CLR.puerta) && (b.z1 - b.z0) > 0.25; });
+        S.col = S.data.opq.filter(function (b) { return !igual(b.c, CLR.puerta) && !igual(b.c, CLR.vecino) && (b.z1 - b.z0) > 0.25; });
         (S.data.__extra || []).forEach(function (b) { S.col.push(b); });
         S.rec = { x: S.data.W / 2, y: -4, z: 0, yaw: 0, pitch: 0, keys: {} };
         S.maxPiso = S.data.N + 1; var sel = S.ov.querySelector('[data-s="pisos"]'); if (sel) sel.value = String(S.maxPiso);
@@ -510,7 +511,7 @@
             im.onload = function () {
                 var k = Math.min(1, ancho / im.width), c = doc.createElement('canvas');
                 c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-                c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); ok(c.toDataURL('image/png'));
+                c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); ok(c.toDataURL('image/jpeg', .92));
             };
             im.onerror = function () { ok(url); };
             im.src = url;
@@ -534,6 +535,22 @@
         var n = S.data.N || 2;
         return 'Photorealistic architectural photography of a modern luxury ' + n + '-storey single-family house, white stucco and light grey concrete volumes, dark vertical wood slat cladding, dark textured stone accents, floor-to-ceiling glazing, warm 3000K recessed linear LED strips along the eaves and base, blue hour dusk sky with deep blue gradient, landscaped front garden with mature tree and shrubs, driveway and sidewalk, cinematic but realistic, 8k, sharp details, no people, no text overlays';
     }
+    function aBlob(dataUrl) {
+        var p = String(dataUrl).split(','), mime = (/data:([^;]+)/.exec(p[0]) || [0, 'image/jpeg'])[1], bin = atob(p[1]), u = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        return new Blob([u], { type: mime });
+    }
+    /* si el envío falla, pregunta al Worker qué pasa para decir la causa real */
+    function diagnostico(url) {
+        var st = url.replace(/\/api\/render\/?$/, '/api/render/status');
+        return fetch(st).then(function (r) {
+            if (r.status === 404) return 'El Worker responde pero NO tiene /api/render: falta desplegar la versión nueva (en backend/cloudflare-worker ejecuta «npx wrangler deploy»).';
+            return r.json().then(function (d) {
+                if (!d.enabled) return 'El Worker está actualizado pero no tiene clave de imágenes: ejecuta «npx wrangler secret put OPENAI_API_KEY» (o GEMINI_API_KEY / STABILITY_API_KEY) y vuelve a desplegar.';
+                return 'El Worker y la clave (' + (d.providers || []).join(', ') + ') están bien, pero la petición fue cortada: casi seguro el Worker superó su límite de CPU o de tiempo. Revisa «npx wrangler tail» mientras generas el render.';
+            }).catch(function () { return 'El Worker respondió algo inesperado en /api/render/status.'; });
+        }).catch(function () { return 'No hay conexión con el Worker (' + st.replace(/\/api\/render\/status$/, '') + '). Comprueba la URL en js/config.js, que el Worker esté desplegado y que la dirección de esta página esté en ALLOWED_ORIGINS del worker.js.'; });
+    }
     function modal(S, html) {
         var m = S.ov.querySelector('.cxb-modal'); if (m) m.remove();
         m = doc.createElement('div'); m.className = 'cxb-modal'; m.innerHTML = '<div class="cxb-modal-in">' + html + '</div>';
@@ -548,16 +565,22 @@
         var m = modal(S, '<p class="cxb-cargando">✨ Generando el render fotorrealista… puede tardar entre 20 y 60 segundos.</p>');
         var captura0 = captura(S, 1);
         Promise.all([reducir(captura0, 1536), tokenSesion()]).then(function (r) {
-            var h = { 'Content-Type': 'application/json' }; if (r[1]) h.Authorization = 'Bearer ' + r[1];
-            return fetch(url, { method: 'POST', headers: h, body: JSON.stringify({ image: r[0], prompt: prompt }) });
+            var h = {}; if (r[1]) h.Authorization = 'Bearer ' + r[1];
+            var fd = new FormData();
+            fd.append('image', aBlob(r[0]), 'vista.jpg'); fd.append('prompt', prompt);
+            return fetch(url, { method: 'POST', headers: h, body: fd });
         }).then(function (resp) { return resp.json().catch(function () { return {}; }).then(function (d) { if (!resp.ok || !d.image) throw new Error(d.error || ('HTTP ' + resp.status)); return d; }); })
             .then(function (d) {
                 m.remove();
                 var mm = modal(S, '<img class="cxb-res" alt="Render fotorrealista" src="' + d.image + '"><div class="cxb-row"><button class="cxb-b ok" data-dl>⬇ Descargar PNG</button><button class="cxb-b" data-cerrarmodal>Cerrar</button></div><small>Generado con IA (' + esc(d.provider) + ') a partir de la vista actual de la maqueta. Es una representación ilustrativa, no un diseño técnico.</small>');
                 mm.querySelector('[data-dl]').addEventListener('click', function () { descargar(d.image, nombreBase(S) + '_ia.png'); });
             }).catch(function (e) {
-                m.remove();
-                modal(S, '<p><b>No se pudo generar el render.</b></p><p>' + esc(e && e.message ? e.message : e) + '</p><button data-cerrarmodal class="cxb-b">Cerrar</button>');
+                var msg = e && e.message ? e.message : String(e);
+                var red = (e && e.name === 'TypeError') || /failed to fetch|networkerror|load failed/i.test(msg);
+                (red ? diagnostico(url) : Promise.resolve(msg)).then(function (txt) {
+                    m.remove();
+                    modal(S, '<p><b>No se pudo generar el render.</b></p><p style="max-width:560px;text-align:center">' + esc(txt) + '</p><button data-cerrarmodal class="cxb-b">Cerrar</button>');
+                });
             });
     }
 
