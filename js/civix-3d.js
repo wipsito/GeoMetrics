@@ -100,16 +100,94 @@
     function build(Pl) {
         var _cad = getCAD(); if (!_cad || !_cad.planosArq) throw new Error('Módulo de planos no cargado (CivixCAD.planosArq).'); var G = _cad.planosArq.geom3d(Pl), N = Pl.pisos.length;
         var opq = [], gls = [];
-        function B(lst, x0, y0, z0, x1, y1, z1, col, fl, em) {
+        function B(lst, x0, y0, z0, x1, y1, z1, col, fl, em, mk) {
             if (x1 < x0) { var t = x0; x0 = x1; x1 = t; } if (y1 < y0) { t = y0; y0 = y1; y1 = t; } if (z1 < z0) { t = z0; z0 = z1; z1 = t; }
             if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4 || z1 - z0 < 1e-4) return;
-            lst.push({ x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1, c: col, f: fl, e: em || 0 });
+            lst.push({ x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1, c: col, f: fl, e: em || 0, k: mk });
         }
         function inter(a, b) { var r = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]; return r[2] - r[0] > 1e-3 && r[3] - r[1] > 1e-3 ? r : null; }
 
         var Dmax = 0;
         G.forEach(function (pi) { pi.rooms.forEach(function (r) { if (!EXT.test(r.tipo)) Dmax = Math.max(Dmax, r.y + r.h); }); });
         if (!Dmax) Dmax = Pl.L;
+
+        /* ---------- arquitectura contemporánea: acabados, mobiliario, vehículo y paisajismo (todo sale del mismo plano) ---------- */
+        var CV = { madera: [.20, .12, .075], piedra: [.17, .18, .19], tela: [.40, .42, .46], tela2: [.84, .79, .70], blanco: [.94, .94, .93], enc: [.09, .09, .10],
+            coche: [.11, .12, .14], vidrioauto: [.05, .07, .09], goma: [.04, .04, .04], led: [1, .76, .46], ledagua: [.35, .85, 1], seto: [.22, .42, .19], mueble: [.58, .43, .28], cromo: [.72, .74, .78] };
+        function K(lst, x0, y0, z0, x1, y1, z1, key, fl) { B(lst, x0, y0, z0, x1, y1, z1, CV[key] || MAT.muro, fl, (key === 'led' || key === 'ledagua') ? 1 : 0, key); }
+        function arbol(ax, ay, esc) {
+            esc = esc || 1;
+            B(opq, ax - 0.09 * esc, ay - 0.09 * esc, 0, ax + 0.09 * esc, ay + 0.09 * esc, 2.3 * esc, MAT.tronco, -1, 0);
+            B(opq, ax - 1.15 * esc, ay - 1.15 * esc, 2.2 * esc, ax + 1.15 * esc, ay + 1.15 * esc, 3.1 * esc, MAT.copa, -1, 0);
+            B(opq, ax - 0.85 * esc, ay - 0.85 * esc, 3.1 * esc, ax + 0.85 * esc, ay + 0.85 * esc, 3.8 * esc, MAT.copa, -1, 0);
+            B(opq, ax - 0.5 * esc, ay - 0.5 * esc, 3.8 * esc, ax + 0.5 * esc, ay + 0.5 * esc, 4.3 * esc, MAT.copa, -1, 0);
+        }
+        function arbusto(ax, ay, r) { B(opq, ax - r, ay - r, 0, ax + r, ay + r, r * 1.5, MAT.copa, -1, 0); }
+        /* auto (4.5 × 1.85 m): carrocería, cabina oscura, ruedas y faros */
+        function auto(cx, cy, alongY, n, z) {
+            function P(dx, dy, ww, dd, a, b, key) {
+                var X = alongY ? cx + dy : cx + dx, Y = alongY ? cy + dx : cy + dy, W_ = alongY ? dd : ww, D_ = alongY ? ww : dd;
+                K(opq, X - W_ / 2, Y - D_ / 2, z + a, X + W_ / 2, Y + D_ / 2, z + b, key, n);
+            }
+            P(0, 0, 4.5, 1.85, 0.28, 0.80, 'coche'); P(-0.2, 0, 2.5, 1.62, 0.80, 1.38, 'vidrioauto'); P(1.55, 0, 1.0, 1.7, 0.80, 0.90, 'coche'); P(-1.95, 0, 0.5, 1.7, 0.80, 0.92, 'coche');
+            [[1.4, 0.80], [1.4, -0.80], [-1.4, 0.80], [-1.4, -0.80]].forEach(function (w_) { P(w_[0], w_[1], 0.66, 0.26, 0.0, 0.66, 'goma'); });
+            P(2.24, 0.62, 0.05, 0.38, 0.52, 0.64, 'led'); P(2.24, -0.62, 0.05, 0.38, 0.52, 0.64, 'led');
+        }
+        function amoblar(r, zf, n) {
+            var z = zf + 0.02, w = r.w, h = r.h, x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h, cx = x0 + w / 2, cy = y0 + h / 2, t = r.tipo;
+            function bx(cx_, cy_, ww, dd, a, b, key) { K(opq, cx_ - ww / 2, cy_ - dd / 2, z + a, cx_ + ww / 2, cy_ + dd / 2, z + b, key, n); }
+            if (t === 'sala' && w >= 2.8 && h >= 2.2) {
+                var sw = Math.min(2.4, w - 0.9);
+                bx(cx, y1 - 0.72, sw, 0.95, 0, 0.42, 'tela'); bx(cx, y1 - 0.33, sw, 0.2, 0, 0.85, 'tela');
+                bx(cx - sw / 2 + 0.1, y1 - 0.72, 0.2, 0.95, 0, 0.62, 'tela'); bx(cx + sw / 2 - 0.1, y1 - 0.72, 0.2, 0.95, 0, 0.62, 'tela');
+                if (h >= 3.0) bx(cx, y1 - 1.85, Math.min(1.2, sw - 0.6), 0.6, 0, 0.38, 'mueble');
+                if (h >= 3.6) bx(cx, y0 + 0.32, Math.min(1.8, w - 1), 0.4, 0.04, 0.5, 'madera');
+            } else if (t === 'comedor' && w >= 2.2 && h >= 1.4) {
+                bx(cx, cy, 1.4, 0.8, 0.70, 0.75, 'mueble'); bx(cx - 0.55, cy, 0.08, 0.7, 0, 0.7, 'madera'); bx(cx + 0.55, cy, 0.08, 0.7, 0, 0.7, 'madera');
+                if (h >= 1.9) [[-0.45, -0.58], [0.45, -0.58], [-0.45, 0.58], [0.45, 0.58]].forEach(function (d) { bx(cx + d[0], cy + d[1], 0.42, 0.42, 0, 0.46, 'tela'); });
+            } else if (t === 'cocina' && w >= 2.4 && h >= 2.2) {
+                bx(cx - 0.2, y1 - 0.34, w - 1.0, 0.6, 0, 0.9, 'blanco'); bx(cx - 0.2, y1 - 0.34, w - 1.0, 0.64, 0.9, 0.94, 'enc'); bx(cx - 0.2, y1 - 0.2, w - 1.0, 0.35, 1.5, 2.2, 'madera');
+                bx(x1 - 0.5, y1 - 0.45, 0.7, 0.7, 0, 1.85, 'cromo');
+                if (w >= 3.6 && h >= 3.0) { bx(cx - 0.2, cy - 0.2, Math.min(2.0, w - 1.8), 0.8, 0, 0.9, 'madera'); bx(cx - 0.2, cy - 0.2, Math.min(2.0, w - 1.8) + 0.04, 0.84, 0.9, 0.94, 'enc'); }
+            } else if ((t === 'dorm' || t === 'dormp') && w >= 2.6 && h >= 2.2) {
+                if (h >= 2.6) {
+                    bx(cx, y1 - 1.1, 1.6, 2.0, 0.05, 0.28, 'madera'); bx(cx, y1 - 1.1, 1.5, 1.9, 0.28, 0.56, 'tela2'); bx(cx, y1 - 0.1, 1.8, 0.1, 0.05, 1.05, 'madera');
+                    bx(cx - 0.45, y1 - 0.38, 0.55, 0.32, 0.56, 0.68, 'blanco'); bx(cx + 0.45, y1 - 0.38, 0.55, 0.32, 0.56, 0.68, 'blanco');
+                    bx(cx - 1.05, y1 - 0.32, 0.4, 0.4, 0, 0.45, 'mueble'); bx(cx + 1.05, y1 - 0.32, 0.4, 0.4, 0, 0.45, 'mueble');
+                } else {
+                    bx(x1 - 1.1, cy, 2.0, 1.6, 0.05, 0.28, 'madera'); bx(x1 - 1.1, cy, 1.9, 1.5, 0.28, 0.56, 'tela2'); bx(x1 - 0.1, cy, 0.1, 1.8, 0.05, 1.05, 'madera');
+                    bx(x1 - 0.38, cy - 0.45, 0.32, 0.55, 0.56, 0.68, 'blanco'); bx(x1 - 0.38, cy + 0.45, 0.32, 0.55, 0.56, 0.68, 'blanco');
+                }
+            } else if (t === 'bano' && w >= 1.3 && h >= 1.3) {
+                bx(x0 + 0.45, y1 - 0.34, 0.38, 0.55, 0, 0.4, 'blanco'); bx(x0 + 0.45, y1 - 0.12, 0.38, 0.2, 0, 0.85, 'blanco');
+                bx(x1 - 0.5, y1 - 0.3, 0.7, 0.45, 0, 0.85, 'madera'); bx(x1 - 0.5, y1 - 0.3, 0.5, 0.35, 0.85, 0.9, 'blanco');
+                if (w >= 1.7 && h >= 1.7) {
+                    bx(x1 - 0.5, y0 + 0.5, 0.9, 0.9, 0, 0.06, 'blanco');
+                    B(gls, x1 - 0.95, y0 + 0.93, zf + 0.06, x1 - 0.05, y0 + 0.95, zf + 2.0, MAT.vidrio, n, 1); B(gls, x1 - 0.97, y0 + 0.05, zf + 0.06, x1 - 0.95, y0 + 0.95, zf + 2.0, MAT.vidrio, n, 1);
+                }
+            } else if (t === 'cochera') {
+                var dbl = r.extra === 2 && w >= 5.2;
+                var nC = (dbl && h >= 4.8) ? 2 : 1;
+                for (var ic = 0; ic < nC; ic++) {
+                    var ccx = nC === 2 ? x0 + w * (ic + 0.5) / 2 : cx;
+                    if (h >= 4.8) auto(ccx, cy, true, n, z); else if (w >= 5.4) auto(cx, cy, false, n, z);
+                }
+            } else if (t === 'otro' && w >= 2.0 && h >= 1.6) {
+                bx(cx, y1 - 0.4, Math.min(1.5, w - 0.6), 0.7, 0.70, 0.75, 'mueble'); bx(cx, y1 - 1.05, 0.45, 0.45, 0, 0.5, 'tela');
+            } else if (t === 'lav' && w >= 1.2 && h >= 1.2) {
+                bx(cx - 0.3, y1 - 0.4, 0.6, 0.6, 0, 0.9, 'blanco'); bx(cx + 0.35, y1 - 0.4, 0.6, 0.6, 0, 0.9, 'blanco');
+            } else if (t === 'piscina') {
+                /* luz subacuática y coronación de piedra */
+                var q0 = r.x + 0.27, q1 = x1 - 0.27, p0 = r.y + 0.27, p1 = y1 - 0.27;
+                K(opq, q0, p0, -0.40, q1, p0 + 0.03, -0.28, 'ledagua', 1); K(opq, q0, p1 - 0.03, -0.40, q1, p1, -0.28, 'ledagua', 1);
+                K(opq, q0, p0, -0.40, q0 + 0.03, p1, -0.28, 'ledagua', 1); K(opq, q1 - 0.03, p0, -0.40, q1, p1, -0.28, 'ledagua', 1);
+                K(opq, r.x, r.y, 0.0, x1, r.y + 0.25, 0.04, 'piedra', 1); K(opq, r.x, y1 - 0.25, 0.0, x1, y1, 0.04, 'piedra', 1);
+                K(opq, r.x, r.y, 0.0, r.x + 0.25, y1, 0.04, 'piedra', 1); K(opq, x1 - 0.25, r.y, 0.0, x1, y1, 0.04, 'piedra', 1);
+            } else if (t === 'patio' && n === 1) {
+                if (w >= 4 && h >= 3) arbol(x0 + Math.min(1.2, w / 4), cy, 0.85);
+                for (var is = 0; is < Math.floor(w / 2.2); is++) arbusto(x0 + 0.8 + is * 2.2, y1 - 0.5, 0.42);
+            }
+        }
 
         G.forEach(function (pi) {
             var n = pi.n, zf = (n - 1) * H, g = pi.g;
@@ -134,8 +212,15 @@
                 B(opq, r.x, r.y, zf - SL, x1, y1, zf, MAT.conc, n, 0);
                 B(opq, r.x, r.y, zf, x1, y1, zf + 0.02, PISO[r.tipo] || PISO_DEF, n, 0);
             });
+            pi.rooms.forEach(function (r) { amoblar(r, zf, n); });
             /* --- muros --- */
             g.filas.forEach(function (q) { B(opq, q[0], q[1], zf, q[2], q[3], zf + WH, MAT.muro, n, 0); });
+            /* revestimientos de fachada: piedra oscura en planta baja y listones de madera en los pisos altos, solo sobre los tramos macizos del frente */
+            var yF = 1e9; g.filas.forEach(function (q) { yF = Math.min(yF, q[1]); });
+            g.filas.forEach(function (q) {
+                var lx = q[2] - q[0], ly = q[3] - q[1];
+                if (lx > ly && q[1] < yF + 0.35 && lx >= 0.8 && lx <= 3.6) K(opq, q[0], q[1] - 0.07, zf + (n === 1 ? 0.3 : 0.05), q[2], q[1] - 0.01, zf + WH - 0.12, n === 1 ? 'piedra' : 'madera', n);
+            });
             /* zócalo (planta baja) y cornisa entre pisos — lectura de fachada */
             if (n === 1) g.filas.forEach(function (q) { B(opq, q[0] - 0.02, q[1] - 0.02, -0.05, q[2] + 0.02, q[3] + 0.02, 0.28, MAT.conc, n, 0); });
             g.filas.forEach(function (q) { B(opq, q[0] - 0.015, q[1] - 0.015, zf + WH - 0.08, q[2] + 0.015, q[3] + 0.015, zf + WH + 0.04, MAT.conc, n, 0); });
@@ -149,7 +234,7 @@
                 var zl = tipo === 'v' ? 2.1 : tipo === 'g' ? 2.4 : 2.1;
                 pcs.forEach(function (p) {
                     B(opq, p[0], p[1], zf + zl, p[2], p[3], zf + WH, MAT.muro, n, 0);
-                    if (tipo === 'v') B(opq, p[0], p[1], zf, p[2], p[3], zf + 0.9, MAT.muro, n, 0);
+                    if (tipo === 'v' && !(porX && n >= 2 && (bb[1] + bb[3]) / 2 < yF + 0.5)) B(opq, p[0], p[1], zf, p[2], p[3], zf + 0.9, MAT.muro, n, 0);
                 });
                 var cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
                 function plano(a0, a1, z0, z1, col, lst, grosor, em) {   /* panel a lo largo del vano, a media altura del grosor del muro */
@@ -158,16 +243,23 @@
                 }
                 var a0 = porX ? bb[0] : bb[1], a1 = porX ? bb[2] : bb[3], gr = Math.min(wx, wy);
                 if (tipo === 'v') {
-                    var fw = 0.05;
-                    plano(a0, a1, 0.9, 2.1, MAT.vidrio, gls, 0.025, 1);
-                    plano(a0, a0 + fw, 0.9, 2.1, MAT.marco, null, gr * 0.7); plano(a1 - fw, a1, 0.9, 2.1, MAT.marco, null, gr * 0.7);
-                    plano(a0, a1, 0.9, 0.9 + fw, MAT.marco, null, gr * 0.7); plano(a0, a1, 2.1 - fw, 2.1, MAT.marco, null, gr * 0.7);
-                    plano((a0 + a1) / 2 - 0.02, (a0 + a1) / 2 + 0.02, 0.9, 2.1, MAT.marco, null, gr * 0.6);   /* parteluz central */
+                    var fw = 0.05, piso2 = porX && n >= 2 && cy < yF + 0.5, sv = piso2 ? 0.02 : 0.9;
+                    plano(a0, a1, sv, 2.1, MAT.vidrio, gls, 0.025, 1);
+                    plano(a0, a0 + fw, sv, 2.1, MAT.marco, null, gr * 0.7); plano(a1 - fw, a1, sv, 2.1, MAT.marco, null, gr * 0.7);
+                    plano(a0, a1, sv, sv + fw, MAT.marco, null, gr * 0.7); plano(a0, a1, 2.1 - fw, 2.1, MAT.marco, null, gr * 0.7);
+                    plano((a0 + a1) / 2 - 0.02, (a0 + a1) / 2 + 0.02, sv, 2.1, MAT.marco, null, gr * 0.6);   /* parteluz central */
+                    if (piso2) {   /* ventanal de piso a techo con baranda de vidrio al frente */
+                        var yb = cy - gr / 2 - 0.12;
+                        B(gls, a0, yb, zf, a1, yb + 0.02, zf + 1.05, MAT.vidrio, n, 1);
+                        B(opq, a0, yb - 0.01, zf + 1.05, a1, yb + 0.03, zf + 1.09, MAT.marco, n, 0);
+                        B(opq, a0 - 0.02, yb - 0.01, zf, a0 + 0.02, yb + 0.03, zf + 1.09, MAT.marco, n, 0); B(opq, a1 - 0.02, yb - 0.01, zf, a1 + 0.02, yb + 0.03, zf + 1.09, MAT.marco, n, 0);
+                    }
                 } else if (tipo === 'p') {
                     plano(a0 + 0.01, a1 - 0.01, 0, 2.1, MAT.puerta, null, 0.045);
                 } else if (tipo === 'g') {
                     var nh = 3, ww = (a1 - a0) / nh;
-                    for (var i = 0; i < nh; i++) plano(a0 + i * ww + 0.02, a0 + (i + 1) * ww - 0.02, 0, 2.4, MAT.porton, null, 0.06);
+                    for (var i = 0; i < nh; i++) plano(a0 + i * ww + 0.02, a0 + (i + 1) * ww - 0.02, 0, 2.4, CV.madera, null, 0.06);
+                    for (var il = 0; il <= nh; il++) { var ax_ = a0 + il * ww; if (porX) K(opq, ax_ - 0.02, cy - gr * 0.5 - 0.04, zf + 0.1, ax_ + 0.02, cy - gr * 0.5 - 0.01, zf + 2.3, 'led', n); }
                 }
             });
             /* --- columnas (pilastras que sobresalen un poco del muro) --- */
@@ -186,37 +278,40 @@
             for (var j = 0; j < nS; j++) bx(U0 + Lf - (j + 1) * tr, V1 - hw, U0 + Lf - j * tr, V1, zf, zf + (nS + j + 1) * ri);
         }
 
-        /* --- cubierta --- */
+        /* --- cubiertas planas (arquitectura contemporánea): losa delgada con voladizo y pretil; las partes sin piso encima
+               quedan como terraza con baranda de vidrio --- */
         var top = G[G.length - 1], zt = N * H, fr = N + 1;
+        function enRooms(lst, px, py) { return lst.some(function (q) { return !EXT.test(q.tipo) && px > q.x && px < q.x + q.w && py > q.y && py < q.y + q.h; }); }
+        G.forEach(function (pi) {
+            var n = pi.n; if (n >= N) return;
+            var up = G[n], zr = n * H;
+            pi.rooms.forEach(function (r) {
+                if (EXT.test(r.tipo) || enRooms(up.rooms, r.x + r.w / 2, r.y + r.h / 2)) return;
+                B(opq, r.x - 0.06, r.y - 0.06, zr - SL, r.x + r.w + 0.06, r.y + r.h + 0.06, zr + 0.03, MAT.techo, n + 1, 0);
+                [[r.x, r.y, r.x + r.w, r.y, 0, -1], [r.x, r.y + r.h, r.x + r.w, r.y + r.h, 0, 1], [r.x, r.y, r.x, r.y + r.h, -1, 0], [r.x + r.w, r.y, r.x + r.w, r.y + r.h, 1, 0]].forEach(function (c) {
+                    var mx = (c[0] + c[2]) / 2 + c[4] * 0.12, my = (c[1] + c[3]) / 2 + c[5] * 0.12;
+                    if (enRooms(up.rooms, mx, my) || enRooms(pi.rooms.filter(function (q) { return q !== r && !enRooms(up.rooms, q.x + q.w / 2, q.y + q.h / 2); }), mx, my)) return;   /* ahí hay un muro de arriba o más terraza */
+                    var ox = c[4] * 0.05, oy = c[5] * 0.05;
+                    B(gls, Math.min(c[0], c[2]) + (c[4] ? ox - 0.01 : 0), Math.min(c[1], c[3]) + (c[5] ? oy - 0.01 : 0), zr + 0.03, Math.max(c[0], c[2]) + (c[4] ? ox + 0.01 : 0), Math.max(c[1], c[3]) + (c[5] ? oy + 0.01 : 0), zr + 1.05, MAT.vidrio, n + 1, 1);
+                    B(opq, Math.min(c[0], c[2]) + (c[4] ? ox - 0.02 : 0), Math.min(c[1], c[3]) + (c[5] ? oy - 0.02 : 0), zr + 1.05, Math.max(c[0], c[2]) + (c[4] ? ox + 0.02 : 0), Math.max(c[1], c[3]) + (c[5] ? oy + 0.02 : 0), zr + 1.09, MAT.marco, n + 1, 0);
+                });
+            });
+        });
         var bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
         if (top) top.rooms.forEach(function (r) {
             if (EXT.test(r.tipo)) return;
             bx0 = Math.min(bx0, r.x); bx1 = Math.max(bx1, r.x + r.w); by0 = Math.min(by0, r.y); by1 = Math.max(by1, r.y + r.h);
         });
         if (bx1 > bx0) {
-            var casa = !!(Pl.esCasa || N <= 2), oh = casa ? 0.35 : 0.15;
-            /* losa de cubierta con alero */
-            B(opq, bx0 - oh, by0 - oh, zt - SL, bx1 + oh, by1 + oh, zt + 0.04, MAT.techo, fr, 0);
-            if (casa) {
-                /* pendiente suave a dos aguas (escalonada) hacia el eje longitudinal */
-                var midY = (by0 + by1) / 2, steps = 4, rise = 0.55;
-                for (var si = 0; si < steps; si++) {
-                    var t0 = si / steps, t1 = (si + 1) / steps;
-                    var yA = by0 - oh + (midY - (by0 - oh)) * t0, yB = by0 - oh + (midY - (by0 - oh)) * t1;
-                    var yC = by1 + oh - (by1 + oh - midY) * t0, yD = by1 + oh - (by1 + oh - midY) * t1;
-                    var zh = zt + 0.04 + rise * t1;
-                    B(opq, bx0 - oh, yA, zt + 0.04, bx1 + oh, yB, zh, MAT.techo, fr, 0);
-                    B(opq, bx0 - oh, yD, zt + 0.04, bx1 + oh, yC, zh, MAT.techo, fr, 0);
-                }
-                /* cumbrera */
-                B(opq, bx0 - oh * 0.5, midY - 0.08, zt + 0.04 + rise, bx1 + oh * 0.5, midY + 0.08, zt + 0.08 + rise, MAT.marco, fr, 0);
-            } else if (top.g) {
-                /* edificio: pretil de fachada */
-                top.g.filas.forEach(function (q) {
-                    if (q[2] < bx0 + 0.3 || q[0] > bx1 - 0.3 || q[3] < by0 + 0.3 || q[1] > by1 - 0.3)
-                        B(opq, q[0], q[1], zt + 0.02, q[2], q[3], zt + 0.55, MAT.muro, fr, 0);
-                });
-            }
+            var ohS = 0.45, ohF = 0.6, ohB = 0.35, px0 = bx0 - ohS, px1 = bx1 + ohS, py0 = by0 - ohF, py1 = by1 + ohB;
+            /* losa plana de cubierta con voladizo hacia el frente (alero) y pretil perimetral que enmarca el volumen */
+            B(opq, px0, py0, zt - SL, px1, py1, zt + 0.04, MAT.techo, fr, 0);
+            var pa = 0.16, ph = 0.55;
+            B(opq, px0, py0, zt + 0.04, px1, py0 + pa, zt + ph, MAT.muro, fr, 0); B(opq, px0, py1 - pa, zt + 0.04, px1, py1, zt + ph, MAT.muro, fr, 0);
+            B(opq, px0, py0, zt + 0.04, px0 + pa, py1, zt + ph, MAT.muro, fr, 0); B(opq, px1 - pa, py0, zt + 0.04, px1, py1, zt + ph, MAT.muro, fr, 0);
+            /* caja de escalera / equipos: volumen que rompe la horizontal de la cubierta */
+            var esc3 = null; top.rooms.forEach(function (r) { if (r.tipo === 'escalera') esc3 = r; });
+            if (esc3) { B(opq, esc3.x - 0.1, esc3.y - 0.1, zt + 0.04, esc3.x + esc3.w + 0.1, esc3.y + esc3.h + 0.1, zt + 2.55, MAT.muro, fr, 0); B(opq, esc3.x - 0.2, esc3.y - 0.2, zt + 2.55, esc3.x + esc3.w + 0.2, esc3.y + esc3.h + 0.2, zt + 2.72, MAT.techo, fr, 0); }
         }
 
         /* --- suelo, acera, calle --- */
@@ -232,12 +327,11 @@
         var nl = Math.min(2, N), nr = Math.min(3, Math.max(2, N - 1));
         B(opq, -14, 0, -0.03, -0.3, L, nl * H, MAT.vecino, -1, 0);
         B(opq, W + 0.3, 0, -0.03, W + 14, L, nr * H, MAT.vecino, -1, 0);
-        [[-2.6, -0.9], [W + 2.6, -0.9], [W / 2 + 7, -10.2]].forEach(function (a) {
-            B(opq, a[0] - 0.09, a[1] - 0.09, 0, a[0] + 0.09, a[1] + 0.09, 2.3, MAT.tronco, -1, 0);
-            B(opq, a[0] - 1.15, a[1] - 1.15, 2.2, a[0] + 1.15, a[1] + 1.15, 3.1, MAT.copa, -1, 0);
-            B(opq, a[0] - 0.85, a[1] - 0.85, 3.1, a[0] + 0.85, a[1] + 0.85, 3.8, MAT.copa, -1, 0);
-            B(opq, a[0] - 0.5, a[1] - 0.5, 3.8, a[0] + 0.5, a[1] + 0.5, 4.3, MAT.copa, -1, 0);
-        });
+        [[-2.6, -0.9], [W + 2.6, -0.9], [W / 2 + 7, -10.2]].forEach(function (a) { arbol(a[0], a[1], 1); });
+        /* seto al fondo del lote y jardineras junto al ingreso */
+        K(opq, 0.3, L - 0.55, 0, W - 0.3, L - 0.15, 0.9, 'seto', 0);
+        K(opq, 0.25, -0.75, 0, 0.95, -0.15, 0.45, 'piedra', 0); K(opq, W - 0.95, -0.75, 0, W - 0.25, -0.15, 0.45, 'piedra', 0);
+        arbusto(0.6, -0.45, 0.32); arbusto(W - 0.6, -0.45, 0.32);
         var rooms = [];
         G.forEach(function (pi) { pi.rooms.forEach(function (r) {
             if (pi.n > 1 && r.tipo === 'escalera') return;

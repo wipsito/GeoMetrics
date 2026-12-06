@@ -924,6 +924,92 @@
         }
         return { lineas: lineas, filas: filas };
     }
+    /* =================================================================== MARCO ESTRUCTURAL (desde los muros)
+       Un muro nunca queda sin viga: se toman los muros reales de todos los pisos (bordes de cada ambiente, sin
+       los espacios exteriores), se unen los tramos colineales y se coloca
+         · una COLUMNA en cada extremo de muro y en cada cruce o encuentro en T,
+         · una columna intermedia donde la luz entre columnas pasaría de 4.8 m,
+         · una VIGA bajo cada muro, de cara a cara de columna.
+       Así todo muro apoya en una viga y toda viga termina en dos columnas (marco continuo y lógico). */
+    var EXTERIOR_EST = /^(patio|piscina|jacuzzi|bbq|retiro)$/;
+    function marcoEstructural(Pl) {
+        var sig = (Pl.pisos || []).map(function (p) { return p.rooms.map(function (r) { return [r.x, r.y, r.w, r.h, r.tipo].join(','); }).join(';'); }).join('|');
+        if (Pl._marco && Pl._marcoSig === sig) return Pl._marco;   /* se recalcula si cambió algún ambiente */
+        Pl._marcoSig = sig;
+        var TOL = 0.14, LMAX = 4.8, H = [], V = [], xs = [], ys = [];
+        function snap(list, v) { for (var i = 0; i < list.length; i++) if (Math.abs(list[i] - v) <= TOL) return list[i]; list.push(v); return v; }
+        (Pl.pisos || []).forEach(function (pi) {
+            pi.rooms.forEach(function (r) {
+                if (EXTERIOR_EST.test(r.tipo)) return;
+                var x0 = snap(xs, r.x), x1 = snap(xs, r.x + r.w), y0 = snap(ys, r.y), y1 = snap(ys, r.y + r.h);
+                if (x1 - x0 < 0.3 || y1 - y0 < 0.3) return;
+                H.push({ c: y0, a: x0, b: x1 }, { c: y1, a: x0, b: x1 });
+                V.push({ c: x0, a: y0, b: y1 }, { c: x1, a: y0, b: y1 });
+            });
+        });
+        function fusionar(seg) {
+            var por = {}, out = [];
+            seg.forEach(function (q) { (por[q.c] = por[q.c] || []).push([q.a, q.b]); });
+            Object.keys(por).forEach(function (k) {
+                var arr = por[k].sort(function (p, q) { return p[0] - q[0]; }), cur = arr[0].slice();
+                for (var i = 1; i < arr.length; i++) {
+                    if (arr[i][0] <= cur[1] + TOL) cur[1] = Math.max(cur[1], arr[i][1]);
+                    else { out.push({ c: +k, a: cur[0], b: cur[1] }); cur = arr[i].slice(); }
+                }
+                out.push({ c: +k, a: cur[0], b: cur[1] });
+            });
+            return out;
+        }
+        H = fusionar(H); V = fusionar(V);
+        var C = [];
+        function addC(x, y) { for (var i = 0; i < C.length; i++) if (Math.abs(C[i].x - x) < TOL && Math.abs(C[i].y - y) < TOL) return C[i]; var q = { x: x, y: y }; C.push(q); return q; }
+        H.forEach(function (q) { addC(q.a, q.c); addC(q.b, q.c); });
+        V.forEach(function (q) { addC(q.c, q.a); addC(q.c, q.b); });
+        H.forEach(function (h) { V.forEach(function (v) { if (v.c >= h.a - TOL && v.c <= h.b + TOL && h.c >= v.a - TOL && h.c <= v.b + TOL) addC(v.c, h.c); }); });
+        function sobre(hor, q) {
+            return C.filter(function (c) { return hor ? Math.abs(c.y - q.c) < TOL && c.x >= q.a - TOL && c.x <= q.b + TOL : Math.abs(c.x - q.c) < TOL && c.y >= q.a - TOL && c.y <= q.b + TOL; })
+                .sort(function (p, r) { return hor ? p.x - r.x : p.y - r.y; });
+        }
+        /* columnas intermedias donde la luz es grande (se alinean con un eje existente si hay uno cerca) */
+        function partir(hor, q) {
+            var cs = sobre(hor, q), nuevos = [];
+            for (var k = 0; k < cs.length - 1; k++) {
+                var u0 = hor ? cs[k].x : cs[k].y, u1 = hor ? cs[k + 1].x : cs[k + 1].y, gap = u1 - u0;
+                if (gap <= LMAX) continue;
+                var n = Math.ceil(gap / LMAX);
+                for (var t = 1; t < n; t++) {
+                    var u = u0 + gap * t / n, mejor = null;
+                    C.forEach(function (c) { var cu = hor ? c.x : c.y; if (Math.abs(cu - u) < 0.6 && cu > u0 + 1.0 && cu < u1 - 1.0 && (mejor === null || Math.abs(cu - u) < Math.abs(mejor - u))) mejor = cu; });
+                    nuevos.push(hor ? [mejor !== null ? mejor : u, q.c] : [q.c, mejor !== null ? mejor : u]);
+                }
+            }
+            nuevos.forEach(function (a) { addC(a[0], a[1]); });
+        }
+        H.forEach(function (q) { partir(true, q); }); V.forEach(function (q) { partir(false, q); });
+        var vigas = [];
+        H.forEach(function (q) { var cs = sobre(true, q); for (var k = 0; k < cs.length - 1; k++) vigas.push({ x0: cs[k].x, y0: q.c, x1: cs[k + 1].x, y1: q.c, hor: true }); });
+        V.forEach(function (q) { var cs = sobre(false, q); for (var k = 0; k < cs.length - 1; k++) vigas.push({ x0: q.c, y0: cs[k].y, x1: q.c, y1: cs[k + 1].y, hor: false }); });
+        function ejes(vals) { var o = []; vals.slice().sort(function (a, b) { return a - b; }).forEach(function (v) { if (!o.length || v - o[o.length - 1] > TOL) o.push(v); }); return o; }
+        var ex = ejes(C.map(function (c) { return c.x; })), ey = ejes(C.map(function (c) { return c.y; }));
+        function idx(list, v) { for (var i = 0; i < list.length; i++) if (Math.abs(list[i] - v) <= TOL) return i; return 0; }
+        C.forEach(function (c) { c.i = idx(ex, c.x); c.j = idx(ey, c.y); });
+        return (Pl._marco = { cols: C, vigas: vigas, ex: ex, ey: ey });
+    }
+    /* ejes que se dibujan (círculo y línea): se omiten los que quedarían a menos de 0.7 m del anterior, para que
+       las burbujas y las cotas no se amontonen; las columnas y vigas se dibujan siempre todas */
+    function visibles(list) {
+        var keep = [], last = null;
+        list.forEach(function (v, i) {
+            if (last === null || v - last >= 0.7) { keep.push(i); last = v; }
+            else if (i === list.length - 1 && keep.length > 1) { keep[keep.length - 1] = i; last = v; }   /* el último eje siempre se muestra */
+        });
+        return keep;
+    }
+    /* columnas de un piso: solo donde hay edificación en ese piso */
+    function colsDePiso(Pl, pi) {
+        var M = marcoEstructural(Pl), rooms = pi.rooms.filter(function (r) { return !EXTERIOR_EST.test(r.tipo); });
+        return M.cols.filter(function (c) { return rooms.some(function (r) { return c.x > r.x - 0.2 && c.x < r.x + r.w + 0.2 && c.y > r.y - 0.2 && c.y < r.y + r.h + 0.2; }); });
+    }
     /* =================================================================== ESTRUCTURA (vigas, columnas, detalles)
        Ejes de la distribución → luces → cargas por área aferente (NSR-10 título B, valores típicos) → diseño de la
        viga crítica y de la columna más cargada con los generadores de Civix CAD (ACI 318 / NSR-10, educativo).
@@ -931,6 +1017,7 @@
     function ejesPlan(Pl, pi) {
         var W = Pl.W, ex, ey, y;
         pi = pi || Pl.pisos[0];
+        if (!Pl.generico) { var MZ = marcoEstructural(Pl); if (MZ.cols.length) return { ex: MZ.ex.slice(), ey: MZ.ey.slice() }; }
         if (Pl.generico) {
             ex = Pl.ejesX ? Pl.ejesX.slice() : [0, Pl.a, Pl.a + Pl.cw, W];
             if (pi && pi.rooms.some(function (r) { return r.nave; })) { var nv_ = Math.max(1, Math.ceil(W / 20)); ex = []; for (var ix_ = 0; ix_ <= nv_; ix_++) ex.push(W * ix_ / nv_); }
@@ -948,8 +1035,13 @@
     function estructura(Pl) {
         if (Pl._est) return Pl._est;
         var EJ = ejesPlan(Pl, Pl.pisos[0]), ex = EJ.ex, ey = EJ.ey, dx = [], dy = [], i;
-        for (i = 0; i < ex.length - 1; i++) if (ex[i + 1] - ex[i] > 0.5) dx.push(ex[i + 1] - ex[i]);
-        for (i = 0; i < ey.length - 1; i++) if (ey[i + 1] - ey[i] > 0.5) dy.push(ey[i + 1] - ey[i]);
+        if (!Pl.generico && marcoEstructural(Pl).vigas.length) {
+            /* luces reales: longitud (de eje a eje de columna) de cada viga del marco */
+            marcoEstructural(Pl).vigas.forEach(function (v) { var Lv = v.hor ? v.x1 - v.x0 : v.y1 - v.y0; if (Lv > 0.5) (v.hor ? dx : dy).push(Lv); });
+        } else {
+            for (i = 0; i < ex.length - 1; i++) if (ex[i + 1] - ex[i] > 0.5) dx.push(ex[i + 1] - ex[i]);
+            for (i = 0; i < ey.length - 1; i++) if (ey[i + 1] - ey[i] > 0.5) dy.push(ey[i + 1] - ey[i]);
+        }
         var mx = Math.max.apply(null, dx.concat([3])), my = Math.max.apply(null, dy.concat([3])), Lmax = Math.max(mx, my);
         /* cargas de servicio (kN/m²): losa aligerada + acabados + muros divisorios; carga viva según el uso */
         var nombres = norm((Pl.pisos || []).map(function (pi) { return pi.rooms.map(function (r) { return r.nombre; }).join(' '); }).join(' '));
@@ -981,6 +1073,7 @@
     }
     /* columnas que existen: en una «huella» solo donde hay edificación del primer piso */
     function columnasPlan(Pl, E) {
+        if (!Pl.generico) { var MC = marcoEstructural(Pl); if (MC.cols.length) return MC.cols.map(function (c) { return { x: c.x, y: c.y, i: c.i, j: c.j }; }); }
         var out = [], rooms = (Pl.pisos[0] || { rooms: [] }).rooms.filter(function (r) { return r.tipo !== 'retiro' && r.tipo !== 'patio'; });
         E.ex.forEach(function (x, i) {
             E.ey.forEach(function (y, j) {
@@ -1002,24 +1095,31 @@
         cols.forEach(function (q) { hay[q.i + ':' + q.j] = q; });
         var x0 = Math.min.apply(null, E.ex), x1 = Math.max.apply(null, E.ex), y0 = Math.min.apply(null, E.ey), y1 = Math.max.apply(null, E.ey), LET = 'ABCDEFGHIJKLMN';
         /* ejes: solo por fuera, interrumpidos donde pasa la cadena de cotas */
-        E.ex.forEach(function (x, i) {
+        var VXi = visibles(E.ex), VYi = visibles(E.ey), VX = VXi.map(function (k) { return E.ex[k]; }), VY = VYi.map(function (k) { return E.ey[k]; });
+        VX.forEach(function (x, i) {
             ln('EJES', x, y0 - 1.4, x, y0 - 1.09, { dash: true }); ln('EJES', x, y0 - 0.91, x, y0 - 0.45, { dash: true }); ln('EJES', x, y1 + 0.45, x, y1 + 1.0, { dash: true });
             circ('EJES', x, y0 - 1.75, 0.35); txt('EJES', x, y0 - 1.75, 0.3, String(i + 1));
         });
-        E.ey.forEach(function (y, j) {
+        VY.forEach(function (y, j) {
             ln('EJES', x0 - 1.4, y, x0 - 1.09, y, { dash: true }); ln('EJES', x0 - 0.91, y, x0 - 0.45, y, { dash: true }); ln('EJES', x1 + 0.45, y, x1 + 1.0, y, { dash: true });
             circ('EJES', x0 - 1.75, y, 0.35); txt('EJES', x0 - 1.75, y, 0.3, LET[j] || String(j));
         });
         /* vigas de cara a cara de columna (sin pasar por encima de ellas) */
         function viga(xa, ya, xb, yb, hor) {
+            if ((hor ? xb - xa : yb - ya) - c < 0.02) return;   /* columnas contiguas: no hay tramo de viga a la vista */
             var p = hor ? [[xa + c / 2, ya - b / 2], [xb - c / 2, ya - b / 2], [xb - c / 2, ya + b / 2], [xa + c / 2, ya + b / 2]] : [[xa - b / 2, ya + c / 2], [xa + b / 2, ya + c / 2], [xa + b / 2, yb - c / 2], [xa - b / 2, yb - c / 2]];
             pl('VIGAS', p, true, { fill: true, alpha: 0.28 });
             var L = hor ? xb - xa : yb - ya; if (L - c < 1.0) return;
             if (hor) txt('VIGAS', (xa + xb) / 2, ya + b / 2 + 0.16, 0.13, 'V-1 (' + f2(b) + '×' + f2(E.h) + ')');
             else txt('VIGAS', xa - b / 2 - 0.16, (ya + yb) / 2, 0.13, 'V-1 (' + f2(b) + '×' + f2(E.h) + ')', { rot: Math.PI / 2 });
         }
-        E.ey.forEach(function (y, j) { for (var i = 0; i < E.ex.length - 1; i++) if (hay[i + ':' + j] && hay[(i + 1) + ':' + j]) viga(E.ex[i], y, E.ex[i + 1], y, true); });
-        E.ex.forEach(function (x, i) { for (var j = 0; j < E.ey.length - 1; j++) if (hay[i + ':' + j] && hay[i + ':' + (j + 1)]) viga(x, E.ey[j], x, E.ey[j + 1], false); });
+        if (!Pl.generico && marcoEstructural(Pl).vigas.length) {
+            /* una viga bajo cada muro (marco desde los muros): ningún muro queda sin viga */
+            marcoEstructural(Pl).vigas.forEach(function (v) { viga(v.x0, v.y0, v.x1, v.y1, v.hor); });
+        } else {
+            E.ey.forEach(function (y, j) { for (var i = 0; i < E.ex.length - 1; i++) if (hay[i + ':' + j] && hay[(i + 1) + ':' + j]) viga(E.ex[i], y, E.ex[i + 1], y, true); });
+            E.ex.forEach(function (x, i) { for (var j = 0; j < E.ey.length - 1; j++) if (hay[i + ':' + j] && hay[i + ':' + (j + 1)]) viga(x, E.ey[j], x, E.ey[j + 1], false); });
+        }
         /* columnas C-1 */
         cols.forEach(function (q) {
             pl('COLUMNAS', [[q.x - c / 2, q.y - c / 2], [q.x + c / 2, q.y - c / 2], [q.x + c / 2, q.y + c / 2], [q.x - c / 2, q.y + c / 2]], true, { fill: true, alpha: 0.85 });
@@ -1027,10 +1127,10 @@
         if (cols.length) txt('COLUMNAS', cols[0].x + c / 2 + 0.28, cols[0].y + c / 2 + 0.18, 0.13, 'C-1', { ha: 0 });
         /* cadenas de luces entre ejes */
         function marca(x, y) { ln('COTAS', x - 0.08, y - 0.08, x + 0.08, y + 0.08, { sw: 0.02 }); }
-        ln('COTAS', x0, y0 - 1.0, x1, y0 - 1.0); E.ex.forEach(function (x) { marca(x, y0 - 1.0); });
-        for (var i = 0; i < E.ex.length - 1; i++) if (E.ex[i + 1] - E.ex[i] > 0.4) txt('COTAS', (E.ex[i] + E.ex[i + 1]) / 2, y0 - 0.88, 0.14, f2(E.ex[i + 1] - E.ex[i]));
-        ln('COTAS', x0 - 1.0, y0, x0 - 1.0, y1); E.ey.forEach(function (y) { marca(x0 - 1.0, y); });
-        for (var j = 0; j < E.ey.length - 1; j++) if (E.ey[j + 1] - E.ey[j] > 0.4) txt('COTAS', x0 - 1.12, (E.ey[j] + E.ey[j + 1]) / 2, 0.14, f2(E.ey[j + 1] - E.ey[j]), { rot: Math.PI / 2 });
+        ln('COTAS', x0, y0 - 1.0, x1, y0 - 1.0); VX.forEach(function (x) { marca(x, y0 - 1.0); });
+        for (var i = 0; i < VX.length - 1; i++) if (VX[i + 1] - VX[i] > 0.4) txt('COTAS', (VX[i] + VX[i + 1]) / 2, y0 - 0.88, 0.14, f2(VX[i + 1] - VX[i]));
+        ln('COTAS', x0 - 1.0, y0, x0 - 1.0, y1); VY.forEach(function (y) { marca(x0 - 1.0, y); });
+        for (var j = 0; j < VY.length - 1; j++) if (VY[j + 1] - VY[j] > 0.4) txt('COTAS', x0 - 1.12, (VY[j] + VY[j + 1]) / 2, 0.14, f2(VY[j + 1] - VY[j]), { rot: Math.PI / 2 });
         /* rótulo y especificaciones */
         var cx = (x0 + x1) / 2;
         txt('TEXTO', cx, y0 - 2.6, 0.38, 'PLANTA ESTRUCTURAL · ENTREPISO TIPO', { titulo: true });
@@ -1092,19 +1192,22 @@
         /* ejes solo por fuera de la planta (del círculo al borde), para que no pasen por encima de muros ni muebles */
         /* el eje se interrumpe donde pasan las dos cadenas de cotas (en -0.55 y -1.00): ninguna cota lo cruza */
         var TRAMOS_EJE = [[-1.4, -1.09], [-0.91, -0.64], [-0.46, -0.3]];
-        ex.forEach(function (x, i) {
+        visibles(ex).forEach(function (ix, i) {
+            var x = ex[ix];
             TRAMOS_EJE.forEach(function (t) { ln('EJES', x, t[0], x, t[1], { dash: true }); });
             ln('EJES', x, Dtop + 0.3, x, Dtop + 1.0, { dash: true });
             circ('EJES', x, -1.75, 0.35); txt('EJES', x, -1.75, 0.3, String(i + 1));
         });
-        ey.forEach(function (yy, i) {
+        visibles(ey).forEach(function (iy, i) {
+            var yy = ey[iy];
             TRAMOS_EJE.forEach(function (t) { ln('EJES', t[0], yy, t[1], yy, { dash: true }); });
             ln('EJES', W + 0.3, yy, W + 1.0, yy, { dash: true });
             circ('EJES', -1.75, yy, 0.35); txt('EJES', -1.75, yy, 0.3, LET[i] || String(i));
         });
         /* columnas con la sección que resultó del diseño (C-1) */
         var colRects = [];
-        ex.forEach(function (x) { ey.forEach(function (yy) { colRects.push([x - CS / 2, yy - CS / 2, x + CS / 2, yy + CS / 2]); }); });
+        if (!Pl.generico && marcoEstructural(Pl).cols.length) colsDePiso(Pl, pi).forEach(function (q) { colRects.push([q.x - CS / 2, q.y - CS / 2, q.x + CS / 2, q.y + CS / 2]); });
+        else ex.forEach(function (x) { ey.forEach(function (yy) { colRects.push([x - CS / 2, yy - CS / 2, x + CS / 2, yy + CS / 2]); }); });
 
         /* --- muros: se reúnen como una sola figura (unión de rectángulos) y se recortan los vanos de puertas y
            ventanas; así no queda ninguna línea encima de otra (muros vecinos, columnas, puertas y ventanas) --- */
@@ -1431,7 +1534,7 @@
             for (var i = 0; i < ys.length - 1; i++) { var d = ys[i + 1] - ys[i]; if (d >= 0.35) txt('COTAS', x - 0.12, (ys[i] + ys[i + 1]) / 2, d < 0.9 ? 0.1 : 0.14, f2(d), { rot: Math.PI / 2 }); }
         }
         /* luces entre ejes (a lo largo de las vigas) */
-        cadenaH(ex, -1.0); cadenaV(ey, -1.0);
+        cadenaH(visibles(ex).map(function (k) { return ex[k]; }), -1.0); cadenaV(visibles(ey).map(function (k) { return ey[k]; }), -1.0);
         /* recintos sobre la fachada frontal y el costado izquierdo (posiciones de muros) */
         var fx = [0, W], fy = [0, DB];
         pi.rooms.forEach(function (r) {
@@ -2879,7 +2982,7 @@
             '',
             '**2) Prompt de render**',
             '```',
-            'Photorealistic architectural photography of a modern luxury ' + n + '-storey single-family house, white stucco and light grey concrete volumes with a cantilevered upper floor, dark vertical wood slat cladding, dark textured stone accent wall, floor-to-ceiling glazing and a frameless glass balcony railing, ' + (/doble/.test(coch) ? 'open double carport' : 'open single carport') + ' with a driveway and sidewalk in the foreground, warm 3000K recessed linear LED strips along the eaves, cantilever soffit, columns and floor, blue hour dusk sky with a deep blue gradient, landscaped front garden with a mature tree, shrubs, lawn and low garden uplights, front three-quarter camera at eye level (1.6 m), 24 mm lens, cinematic but realistic, 8k, sharp details, no people, no text overlays',
+            'Photorealistic architectural photography of a futuristic contemporary luxury ' + n + '-storey single-family house, flat roof slab with a thin cantilevered edge and perimeter parapet, white stucco volumes, dark vertical wood slat cladding on the upper floor, dark textured stone accent walls on the ground floor, floor-to-ceiling glazing with frameless glass railings, ' + (/doble/.test(coch) ? 'open double carport' : 'open single carport') + ' with a driveway and sidewalk in the foreground, ' + (/piscina/.test(norm(texto) + ' ' + norm(r)) ? 'backyard swimming pool with turquoise underwater lighting, ' : '') + 'warm 3000K recessed linear LED strips along the eaves, base and carport, blue hour dusk sky with a deep blue gradient, landscaped garden with a mature tree, shrubs, hedge, lawn and low garden uplights, front three-quarter camera at eye level (1.6 m), 24 mm lens, cinematic but realistic, 8k, sharp details, no people, no text overlays',
             '```',
             '',
             '**3) Desglose de capas (módulo 3D de Planos)**',
@@ -3511,5 +3614,8 @@
 
     CAD.planosArq = { leer: leer, plan: plan, modelo: modelo, tabla: tabla, cine: function () { return actual && cine(actual.Pl); }, actual: function () { return actual; },
         /* geometría por piso para el visor 3D: ejecuta el dibujo (sin salida) y devuelve lo que dejó en cada piso */
+        marco: function (Pl) { return marcoEstructural(Pl); },
+        svgPiso: svgPiso, dibujarPiso: function (Pl, pi, ox) { return dibujarPiso(Pl, pi, ox || 0); },
+        estructural: function (Pl, ox) { return dibujarEstructural(Pl, ox || 0); }, estructuraCalc: function (Pl) { return estructura(Pl); }, rooms3d: function (Pl) { return Pl.pisos; },
         geom3d: function (Pl) { modelo(Pl); return Pl.pisos.map(function (pi) { return { n: pi.n, rooms: pi.rooms, g: pi._g3 || null }; }); } };
 })(typeof window !== 'undefined' ? window : globalThis);

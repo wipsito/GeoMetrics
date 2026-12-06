@@ -38,6 +38,9 @@
         if (c[2] >= c[0] - .02 && c[1] > .78) return 'piso_porcelanato';
         return 'piso_concreto';
     }
+    /* claves que trae la geometría (campo k) → material del visor */
+    var MATK = { madera: 'fachada_madera', piedra: 'col', blanco: 'muro', tela: 'tela', tela2: 'tela2', enc: 'enc', coche: 'coche', vidrioauto: 'vidrioauto',
+        goma: 'goma', seto: 'seto', mueble: 'mueble', cromo: 'cromo', led: 'led', ledagua: 'ledagua' };
     function esc(t) { return String(t == null ? '' : t).replace(/[<>&"]/g, ''); }
 
     /* ------------------------------------------------------------------ carga de Babylon */
@@ -152,6 +155,15 @@
         M.piso_madera = pbr('pisomad', { c: [1, 1, 1], tex: 'madera_piso', m: 1.5, rough: .45, env: .8 });
         M.piso_porcelanato = pbr('pisopor', { c: [1, 1, 1], tex: 'porcelanato', m: 1, rough: .18, env: 1 });
         M.piso_concreto = pbr('pisocon', { c: [.9, .9, .9], tex: 'concreto', m: 2, rough: .6, env: .6 });
+        M.tela = pbr('tela', { c: [.38, .40, .44], rough: .95, env: .25 });
+        M.tela2 = pbr('tela2', { c: [.86, .81, .72], rough: .95, env: .25 });
+        M.enc = pbr('enc', { c: [.07, .07, .08], rough: .22, env: 1.0 });
+        M.coche = pbr('coche', { c: [.07, .08, .10], metal: .92, rough: .22, env: 1.4 });
+        M.vidrioauto = pbr('vidrioauto', { c: [.02, .03, .04], metal: .9, rough: .04, env: 1.6 });
+        M.goma = pbr('goma', { c: [.03, .03, .03], rough: .85, env: .2 });
+        M.seto = pbr('seto', { c: [1, 1, 1], tex: 'follaje', m: 1, rough: 1, env: .25 });
+        M.mueble = pbr('mueble', { c: [1, 1, 1], tex: 'madera_piso', m: 1, rough: .5, env: .6 });
+        M.cromo = pbr('cromo', { c: [.78, .80, .83], metal: .9, rough: .25, env: 1.2 });
         M.fachada_madera = pbr('fachmad', { c: [1, 1, 1], tex: 'madera_oscura', m: 1, rough: .42, env: .7 });
         M.copa = pbr('copa', { c: [1, 1, 1], tex: 'follaje', m: 1.2, rough: 1, env: .25 });
         M.agua = pbr('agua', { c: [.12, .45, .62], rough: .03, env: 1.4 });
@@ -162,6 +174,9 @@
         var led = new B.StandardMaterial('led', scene);
         led.disableLighting = true; led.emissiveColor = new B.Color3(1, .72, .42); led.diffuseColor = new B.Color3(0, 0, 0);
         M.led = led;
+        var la = new B.StandardMaterial('ledagua', scene);
+        la.disableLighting = true; la.emissiveColor = new B.Color3(.35, .85, 1); la.diffuseColor = new B.Color3(0, 0, 0);
+        M.ledagua = la;
         return M;
     }
 
@@ -260,6 +275,7 @@
         sc.clearColor = new B.Color4(h.niebla[0], h.niebla[1], h.niebla[2], 1);
         sc.fogColor = new B.Color3(h.niebla[0], h.niebla[1], h.niebla[2]); sc.fogDensity = h.fog;
         S.M.led.emissiveColor = new B.Color3(1, .72, .42).scale(h.led ? 1.6 : 0.0);
+        S.M.ledagua.emissiveColor = new B.Color3(.35, .85, 1).scale(h.led ? 1.4 : 0.0);
         S.ledMeshes.forEach(function (m) { m.setEnabled(!!h.led); });
         S.M.vidrio.emissiveColor = new B.Color3(1, .78, .5).scale(h.vidrioLuz * .75);
         S.M.vidrio.alpha = h.vidrioLuz ? .42 : .28;
@@ -299,16 +315,18 @@
         S.sombras.bias = 0.0006; S.sombras.normalBias = 0.02; S.sombras.darkness = .1;
 
         /* geometría: una malla por (material, piso) para poder cortar por niveles */
-        var extra = []; detallesFachada(data, extra); data.__extra = extra;
+        var extra = []; data.__extra = extra;   /* revestimientos, ventanales y vegetación ya vienen en la geometría */
         var grupos = {};
         function poner(b, key) {
             var f = b.f == null ? -1 : b.f, k = key + '|' + f;
             (grupos[k] = grupos[k] || { key: key, f: f, g: nuevoGrupo() });
             agregarCaja(grupos[k].g, b);
         }
-        var copas = [], leds = [];
+        var copas = [], leds = [], ledsP = [], ledsA = [];
         data.opq.forEach(function (b) {
-            var key = clave(b.c);
+            var key = b.k ? (MATK[b.k] || b.k) : clave(b.c);
+            if (key === 'led') { ledsP.push(b); return; }
+            if (key === 'ledagua') { ledsA.push(b); return; }
             if (key === 'vecino') return;                                /* sin muros ni edificios vecinos alrededor de la vivienda */
             if (key === 'copa') { copas.push(b); return; }
             poner(b, key);
@@ -338,7 +356,9 @@
         });
         /* línea de LED al pie de la fachada (zócalo luminoso) */
         agregarCaja(gl, { x0: 0.3, x1: W - 0.3, y0: -0.12, y1: -0.07, z0: 0.02, z1: 0.07 });
+        ledsP.forEach(function (b) { agregarCaja(gl, b); });
         if (gl.p.length) { var ml = mallaDe(scene, 'led', gl, S.M.led); ml.receiveShadows = false; S.ledMeshes.push(ml); }
+        if (ledsA.length) { var ga = nuevoGrupo(); ledsA.forEach(function (b) { agregarCaja(ga, b); }); var ma = mallaDe(scene, 'ledagua', ga, S.M.ledagua); ma.receiveShadows = false; S.ledMeshes.push(ma); }
 
         /* árboles: copa volumétrica con varias esferas por árbol */
         var base = B.MeshBuilder.CreateSphere('copaBase', { diameter: 1, segments: 14 }, scene);
@@ -510,7 +530,7 @@
             var im = new Image();
             im.onload = function () {
                 var k = Math.min(1, ancho / im.width), c = doc.createElement('canvas');
-                c.width = Math.max(256, Math.round(im.width * k / 8) * 8); c.height = Math.max(256, Math.round(im.height * k / 8) * 8);
+                c.width = Math.max(128, Math.min(512, Math.floor(im.width * k / 16) * 16)); c.height = Math.max(128, Math.min(512, Math.floor(im.height * k / 16) * 16));
                 c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); var u = c.toDataURL('image/jpeg', .92); u = { url: u, w: c.width, h: c.height }; ok(u);
             };
             im.onerror = function () { ok({ url: url, w: 768, h: 512 }); };
@@ -564,7 +584,7 @@
         var prompt = String(global.__civixRenderPrompt || promptPorDefecto(S));
         var m = modal(S, '<p class="cxb-cargando">✨ Generando el render fotorrealista… puede tardar entre 20 y 60 segundos.</p>');
         var captura0 = captura(S, 1);
-        Promise.all([reducir(captura0, 768), tokenSesion()]).then(function (rr) {
+        Promise.all([reducir(captura0, 512), tokenSesion()]).then(function (rr) {
             var r = [rr[0].url, rr[1], rr[0]];
             var h = {}; if (r[1]) h.Authorization = 'Bearer ' + r[1];
             var fd = new FormData();
