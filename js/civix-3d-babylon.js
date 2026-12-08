@@ -72,6 +72,22 @@
         t.anisotropicFilteringLevel = 8;
         return t;
     }
+    /* mapa de normales a partir de la luminancia de la misma textura: da relieve real al estuco, la piedra y la madera */
+    var BUMP = { estuco: 1.4, concreto: 2.4, piedra: 4.5, madera_oscura: 3.2, madera_piso: 1.6, pasto: 3.2, asfalto: 2, acera: 1.6, corteza: 4, follaje: 3 };
+    function normalDesde(scene, nombre, tam, metros, dibujar, fuerza, semilla) {
+        var B = global.BABYLON, cv = doc.createElement('canvas'); cv.width = cv.height = tam;
+        var g = cv.getContext('2d'); dibujar(g, tam, rng(semilla.length * 7919 + 13));
+        var d = g.getImageData(0, 0, tam, tam).data, h = new Float32Array(tam * tam), i, x, y;
+        for (i = 0; i < tam * tam; i++) h[i] = (d[4 * i] * .3 + d[4 * i + 1] * .59 + d[4 * i + 2] * .11) / 255;
+        var t = new B.DynamicTexture(nombre, { width: tam, height: tam }, scene, true), ctx = t.getContext(), out = ctx.createImageData(tam, tam), o = out.data;
+        for (y = 0; y < tam; y++) for (x = 0; x < tam; x++) {
+            var xl = (x + tam - 1) % tam, xr = (x + 1) % tam, yu = (y + tam - 1) % tam, yd = (y + 1) % tam;
+            var dx = (h[y * tam + xl] - h[y * tam + xr]) * fuerza, dy = (h[yu * tam + x] - h[yd * tam + x]) * fuerza, len = Math.sqrt(dx * dx + dy * dy + 1), k = 4 * (y * tam + x);
+            o[k] = (dx / len * .5 + .5) * 255; o[k + 1] = (dy / len * .5 + .5) * 255; o[k + 2] = (1 / len * .5 + .5) * 255; o[k + 3] = 255;
+        }
+        ctx.putImageData(out, 0, 0); t.update(); t.uScale = t.vScale = 1 / metros; t.anisotropicFilteringLevel = 8;
+        return t;
+    }
     function ruido(g, n, base, amp, r, tamPunto) {
         g.fillStyle = rgb(base); g.fillRect(0, 0, n, n);
         for (var i = 0; i < n * n / 6; i++) {
@@ -131,9 +147,10 @@
             var m = new B.PBRMaterial(nombre, scene);
             m.albedoColor = new B.Color3(o.c[0], o.c[1], o.c[2]);
             if (o.tex) m.albedoTexture = textura(scene, 't_' + o.tex + nombre, 512, o.m || 2, DIB[o.tex]);
+            if (o.tex && BUMP[o.tex]) { try { m.bumpTexture = normalDesde(scene, 'n_' + o.tex + nombre, 512, o.m || 2, DIB[o.tex], BUMP[o.tex], 't_' + o.tex + nombre); } catch (eB) { } }
             m.metallic = o.metal || 0; m.roughness = o.rough == null ? .8 : o.rough;
             m.environmentIntensity = o.env == null ? .6 : o.env;
-            m.maxSimultaneousLights = 4;
+            m.maxSimultaneousLights = 8;
             m.backFaceCulling = true;
             return m;
         }
@@ -244,17 +261,17 @@
         dia: {
             n: 'Día', cielo: [[0, '#2f6fb3'], [.55, '#7fb2e0'], [.85, '#cfe6f7'], [1, '#e8f1f8']], niebla: [.78, .87, .95], fog: .0016,
             sol: { dir: [-.45, -.78, .55], col: [1, .95, .86], int: 3.2 }, amb: { int: .75, col: [.88, .93, 1], suelo: [.42, .40, .36] },
-            expo: 1.0, led: 0, vidrioLuz: 0, bloom: .25, env: 1
+            expo: 1.0, led: 0, vidrioLuz: 0, bloom: .25, env: 1, inter: 0
         },
         azul: {
             n: 'Hora azul', cielo: [[0, '#040a26'], [.45, '#0b2a66'], [.78, '#3c68a8'], [.93, '#b88a78'], [1, '#e2a070']], niebla: [.10, .17, .34], fog: .0042,
             sol: { dir: [-.35, -.55, .75], col: [.50, .60, 1], int: .85 }, amb: { int: .42, col: [.35, .48, .85], suelo: [.10, .12, .16] },
-            expo: 1.18, led: 1, vidrioLuz: .8, bloom: .62, env: .55
+            expo: 1.18, led: 1, vidrioLuz: .8, bloom: .62, env: .55, inter: .9
         },
         noche: {
             n: 'Noche', cielo: [[0, '#01030b'], [.6, '#060e22'], [1, '#101b36']], niebla: [.03, .05, .10], fog: .0042,
             sol: { dir: [-.3, -.7, .6], col: [.45, .55, .95], int: .30 }, amb: { int: .22, col: [.25, .33, .6], suelo: [.05, .06, .09] },
-            expo: 1.25, led: 1, vidrioLuz: 1, bloom: .7, env: .3
+            expo: 1.25, led: 1, vidrioLuz: 1, bloom: .7, env: .3, inter: 1.15
         }
     };
     function pintarCielo(S, h) {
@@ -274,6 +291,7 @@
         S.amb.intensity = h.amb.int; S.amb.diffuse = new B.Color3(h.amb.col[0], h.amb.col[1], h.amb.col[2]); S.amb.groundColor = new B.Color3(h.amb.suelo[0], h.amb.suelo[1], h.amb.suelo[2]);
         sc.clearColor = new B.Color4(h.niebla[0], h.niebla[1], h.niebla[2], 1);
         sc.fogColor = new B.Color3(h.niebla[0], h.niebla[1], h.niebla[2]); sc.fogDensity = h.fog;
+        (S.luces || []).forEach(function (l) { l.intensity = h.inter || 0; });
         S.M.led.emissiveColor = new B.Color3(1, .72, .42).scale(h.led ? 1.6 : 0.0);
         S.M.ledagua.emissiveColor = new B.Color3(.35, .85, 1).scale(h.led ? 1.4 : 0.0);
         S.ledMeshes.forEach(function (m) { m.setEnabled(!!h.led); });
@@ -356,10 +374,37 @@
         });
         /* línea de LED al pie de la fachada (zócalo luminoso) */
         agregarCaja(gl, { x0: 0.3, x1: W - 0.3, y0: -0.12, y1: -0.07, z0: 0.02, z1: 0.07 });
+        /* luminarias empotradas: una cada ~1.7 m en el cielorraso de cada ambiente cubierto */
+        var porPiso = {};
+        (data.rooms || []).forEach(function (r) {
+            if (EXT.test(r.tipo) || r.w < 1.2 || r.h < 1.2) return;
+            (porPiso[r.n] = porPiso[r.n] || []).push(r);
+            var nx = Math.max(1, Math.floor(r.w / 1.7)), ny = Math.max(1, Math.floor(r.h / 1.7)), zc = r.n * H - 0.15 - 0.002;
+            for (var ix = 0; ix < nx; ix++) for (var iy = 0; iy < ny; iy++) {
+                var lx = r.x + r.w * (ix + .5) / nx, ly = r.y + r.h * (iy + .5) / ny;
+                ledsP.push({ x0: lx - .07, x1: lx + .07, y0: ly - .07, y1: ly + .07, z0: zc - .025, z1: zc, f: r.n });
+            }
+        });
         ledsP.forEach(function (b) { agregarCaja(gl, b); });
         if (gl.p.length) { var ml = mallaDe(scene, 'led', gl, S.M.led); ml.receiveShadows = false; S.ledMeshes.push(ml); }
         if (ledsA.length) { var ga = nuevoGrupo(); ledsA.forEach(function (b) { agregarCaja(ga, b); }); var ma = mallaDe(scene, 'ledagua', ga, S.M.ledagua); ma.receiveShadows = false; S.ledMeshes.push(ma); }
 
+        /* luz cálida interior: hasta 5 luces por piso (las de los ambientes más grandes), solo sobre las mallas de ese piso */
+        S.luces = [];
+        try {
+            Object.keys(porPiso).forEach(function (n) {
+                var rs = porPiso[n].sort(function (a, b) { return b.w * b.h - a.w * a.h; });
+                var delPiso = S.mallas.filter(function (m) { return m.metadata && m.metadata.f === +n && m.metadata.key !== 'vidrio'; });
+                rs.slice(0, 5).forEach(function (r, i) {
+                    var pl = new B.PointLight('luz_' + n + '_' + i, new B.Vector3(r.x + r.w / 2, (r.n - 1) * H + 2.3, r.y + r.h / 2), scene);
+                    pl.diffuse = new B.Color3(1, .77, .5); pl.specular = new B.Color3(.55, .42, .3); pl.intensity = 0;
+                    pl.range = Math.max(r.w, r.h) * 1.25 + 2.2;
+                    try { pl.falloffType = B.Light.FALLOFF_STANDARD; } catch (eF) { }
+                    pl.includedOnlyMeshes = delPiso.slice();
+                    S.luces.push(pl);
+                });
+            });
+        } catch (eL) { S.luces = []; }
         /* árboles: copa volumétrica con varias esferas por árbol */
         var base = B.MeshBuilder.CreateSphere('copaBase', { diameter: 1, segments: 14 }, scene);
         base.material = S.M.copa; base.setEnabled(false);
@@ -378,6 +423,22 @@
             }
         });
 
+        /* arboleda de fondo: rodea el lote (menos el frente, donde está la calle) para que el horizonte no quede vacío */
+        try {
+            var tb = B.MeshBuilder.CreateCylinder('troncoBase', { height: 1, diameter: 1, tessellation: 10 }, scene); tb.material = S.M.tronco; tb.setEnabled(false);
+            var rb = rng(7);
+            for (var ib = 0; ib < 34; ib++) {
+                var ang = ib / 34 * Math.PI * 2 + rb() * .15, dist = Math.max(W, L) * 1.1 + 16 + rb() * 34, sn = Math.sin(ang);
+                if (sn < -0.3) continue;
+                var tx = W / 2 + Math.cos(ang) * dist, tz = L / 2 + sn * dist, es = 1.2 + rb() * 1.3, th = 3.2 * es;
+                var tr = tb.createInstance('tb' + ib); tr.position = new B.Vector3(tx, th / 2, tz); tr.scaling = new B.Vector3(.3 * es, th, .3 * es); tr.isPickable = false; tr.metadata = { f: -1, key: 'copa' }; S.copas.push(tr);
+                for (var jb = 0; jb < 4; jb++) {
+                    var ci = base.createInstance('cb' + ib + '_' + jb), cs = es * (jb === 0 ? 4.6 : 3 + rb() * 1.6);
+                    ci.position = new B.Vector3(tx + (jb ? (rb() - .5) * es * 2.4 : 0), th + es * (jb ? (rb() - .2) * 1.8 : .5), tz + (jb ? (rb() - .5) * es * 2.4 : 0));
+                    ci.scaling = new B.Vector3(cs, cs * .85, cs); ci.isPickable = false; ci.metadata = { f: -1, key: 'copa' }; S.copas.push(ci);
+                }
+            }
+        } catch (eT) { }
         /* terreno de fondo para que no se vea el vacío */
         var suelo = B.MeshBuilder.CreateGround('terreno', { width: 700, height: 700 }, scene);
         suelo.position = new B.Vector3(W / 2, -0.06, L / 2);
@@ -416,6 +477,7 @@
             pipe.imageProcessing.toneMappingType = B.ImageProcessingConfiguration.TONEMAPPING_ACES;
             pipe.imageProcessing.contrast = 1.18; pipe.imageProcessing.exposure = 1.1;
             pipe.imageProcessing.vignetteEnabled = true; pipe.imageProcessing.vignetteWeight = 1.6; pipe.imageProcessing.vignetteStretch = .4;
+            try { pipe.grainEnabled = true; pipe.grain.intensity = 3.5; pipe.grain.animated = false; } catch (eG) { }
             S.pipe = pipe;
         } catch (eD) { S.pipe = null; }
         S.maxPiso = N + 1;
@@ -594,8 +656,9 @@
         }).then(function (resp) { return resp.json().catch(function () { return {}; }).then(function (d) { if (!resp.ok || !d.image) throw new Error(d.error || ('HTTP ' + resp.status)); return d; }); })
             .then(function (d) {
                 m.remove();
-                var mm = modal(S, '<img class="cxb-res" alt="Render fotorrealista" src="' + d.image + '"><div class="cxb-row"><button class="cxb-b ok" data-dl>⬇ Descargar PNG</button><button class="cxb-b" data-cerrarmodal>Cerrar</button></div><small>Generado con IA (' + esc(d.provider) + ') a partir de la vista actual de la maqueta. Es una representación ilustrativa, no un diseño técnico.</small>');
+                var mm = modal(S, '<img class="cxb-res" alt="Render fotorrealista" src="' + d.image + '"><div class="cxb-row"><button class="cxb-b ok" data-dl>⬇ Descargar PNG</button><button class="cxb-b" data-orb>🔄 Volver al 3D y girar</button><button class="cxb-b" data-cerrarmodal>Cerrar</button></div><small>Imagen 2D generada con IA (' + esc(d.provider) + ') a partir de la vista actual: interpreta la maqueta y puede cambiar detalles. El modelo 3D que está detrás es el real: se puede girar y recorrer.</small>');
                 mm.querySelector('[data-dl]').addEventListener('click', function () { descargar(d.image, nombreBase(S) + '_ia.png'); });
+                mm.querySelector('[data-orb]').addEventListener('click', function () { mm.remove(); if (S.rec) salirRec(S); else vistaPreset(S, 'perspectiva'); });
             }).catch(function (e) {
                 var msg = e && e.message ? e.message : String(e);
                 var red = (e && e.name === 'TypeError') || /failed to fetch|networkerror|load failed/i.test(msg);
